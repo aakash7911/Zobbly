@@ -1,3 +1,43 @@
+// --- SMART PUSH NOTIFICATION HELPER ---
+const sendPushNotification = async (receiverId, bodyText, type, senderData) => {
+  try {
+    const receiver = await User.findById(receiverId);
+    
+    // Yaha hum Sender ka photo aur Name use kar lenge jo humne pass kiya hai
+    const senderName = senderData.name || "Zobbly User";
+    const senderPhoto = senderData.photo || ""; 
+
+    // Title apne aap ban jayega
+    let title = "New Notification";
+    if (type === 'follow') title = "New Follower";
+    if (type === 'like') title = "New Like";
+    if (type === 'comment') title = "New Comment";
+
+    if (receiver && receiver.fcmToken) {
+      await admin.messaging().send({
+        token: receiver.fcmToken,
+        notification: {
+          title: title,
+          body: bodyText, // e.g. "Akash started following you"
+          image: senderPhoto, // ✅ Notification me badi photo aayegi
+        },
+        data: {
+          type: type,
+          senderName: senderName,
+          senderPhoto: senderPhoto, // ✅ App icon ke liye
+          time: new Date().toISOString(), // ✅ Time bhi bhej diya
+          click_action: "FLUTTER_NOTIFICATION_CLICK"
+        }
+      });
+      console.log(`✅ Smart Notification Sent to ${receiver.name}`);
+    }
+  } catch (error) {
+    console.log("❌ Notification Error:", error.message);
+  }
+};
+
+
+
 require("dotenv").config();
 const express = require("express");
 const mongoose = require("mongoose");
@@ -554,6 +594,8 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
         } else {
             targetUser.followers.push(myId); me.following.push(targetId); status = "followed";
             await new Notification({ recipient: targetId, sender: myId, type: 'follow', message: `${me.name} started following you.`, relatedId: myId }).save();
+          //🔥 SMART PUSH:
+          await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me);
         }
         await targetUser.save(); await me.save();
         res.json({ status: status, followersCount: targetUser.followers.length });
@@ -734,6 +776,8 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
         post.likes.push(req.user.id);
         if(post.userId.toString() !== req.user.id) {
             await new Notification({ recipient: post.userId, sender: req.user.id, type: 'like', message: 'liked your post.', relatedId: post._id }).save();
+          // 🔥 SMART PUSH
+                await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me);
         }
     }
     await post.save(); res.json(post.likes);
@@ -770,6 +814,8 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
                 message: 'commented on your post.', 
                 relatedId: post._id 
             }).save();
+          // 🔥 SMART PUSH
+                await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me);
         }
         res.json(post.comments);
     } catch (e) { res.status(500).json({ error: "Error adding comment" }); }
@@ -825,7 +871,7 @@ app.post("/api/messages", verifyToken, async (req, res) => {
     await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: req.body.content }).save(); 
     const existing = await Notification.findOne({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', isRead: false });
     if(!existing) await new Notification({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', message: `sent you a message.`, relatedId: req.user.id }).save();
-    res.json({ message: "Sent" }); 
+    res.json({ message: "Sent" });
 });
 app.post("/api/messages/upload", verifyToken, upload.single("chatFile"), async (req, res) => { if (!req.file) return res.status(400).json({ error: "No file" }); const url = `https://zobbly.onrender.com/uploads/${req.file.filename}`; const type = req.file.mimetype.startsWith("video") ? "video" : "image"; await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: url }).save(); res.json({ message: "File Sent" }); });
 app.delete("/api/messages/:id", verifyToken, async (req, res) => { await Message.findByIdAndDelete(req.params.id); res.json({ message: "Deleted" }); });
