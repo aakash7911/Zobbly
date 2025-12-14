@@ -488,39 +488,7 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
             }));
             await Notification.insertMany(notifications);
             -----
-            // --- 👇 NEW POST NOTIFICATION CODE (Isse Post Create route me lagayein) 👇 ---
-
-// 1. Post dalne wale user (Aap) ko dhoondhein aur uske Followers ki list nikalein
-const postUser = await User.findById(req.user._id).populate('followers');
-
-// 2. Sirf wo followers filter karein jinke paas FCM Token hai
-const tokens = postUser.followers
-    .filter(follower => follower.fcmToken) // Jinke paas token hai
-    .map(follower => follower.fcmToken);   // Sirf token ki list banao
-
-// 3. Agar koi follower hai, to sabko ek saath bhejo (Multicast)
-if (tokens.length > 0) {
-    const postPayload = {
-        notification: {
-            title: `New Post from ${postUser.name}`,
-            body: req.body.content || "Check out this new photo!",
-        },
-        data: {
-            type: "post",
-            relatedId: newPost._id.toString(), // Post ki ID (Taaki click karke post khule)
-            click_action: "FLUTTER_NOTIFICATION_CLICK"
-        },
-        tokens: tokens // Note: Yahan 'tokens' (plural) use hoga
-    };
-
-    try {
-        // 'sendEachForMulticast' use karein jab ek se zyada logon ko bhejna ho
-        await admin.messaging().sendEachForMulticast(postPayload);
-        console.log(`✅ Post Notification sent to ${tokens.length} followers!`);
-    } catch (err) {
-        console.log("❌ Post Notification Error:", err.message);
-    }
-}
+           
 // --------------------------------------------------------------------------
         }
         res.json(newPost);
@@ -660,33 +628,7 @@ app.post("/api/messages", verifyToken, async (req, res) => {
     const existing = await Notification.findOne({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', isRead: false });
     if(!existing) await new Notification({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', message: `sent you a message.`, relatedId: req.user.id }).save();
     res.json({ message: "Sent" });
-    ---
-        // --- 👇 MESSAGE NOTIFICATION CODE (Isse Chat wale route me lagayein) 👇 ---
-
-// 1. Receiver (Jisko message bheja) ko dhoondhein
-const receiver = await User.findById(req.body.receiverId);
-
-// 2. Agar Receiver ke paas FCM Token hai, to Notification bhejo
-if (receiver && receiver.fcmToken) {
-    const messagePayload = {
-        notification: {
-            title: `New Message from ${req.user.name}`, // Sender ka naam
-            body: req.body.content || "Sent a photo",   // Message ka text
-        },
-        data: {
-            type: "message",
-            actorId: req.user._id.toString(), // Sender ki ID (Taaki click karke chat khule)
-            click_action: "FLUTTER_NOTIFICATION_CLICK"
-        },
-        token: receiver.fcmToken
-    };
-
-    try {
-        await admin.messaging().send(messagePayload);
-        console.log("✅ Message Notification Sent!");
-    } catch (err) {
-        console.log("❌ Notification Error:", err.message);
-    }
+    
 }
 // -----------------------------------------------------------------------
 });
