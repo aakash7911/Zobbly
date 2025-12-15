@@ -12,8 +12,46 @@ try {
     console.log("⚠️ Firebase Key missing! Notification nahi jayega. (zobbly-firebase-adminsdk.json check karein)");
 }
 
+// --- SMART PUSH NOTIFICATION HELPER (Updated) ---
+// ✅ CREATE POST (Updated for Followers Notification with Image)
+app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (req, res) => {
+    try {
+        const img = req.file ? `https://zobbly.onrender.com/uploads/${req.file.filename}` : "";
+        const newPost = new Post({ userId: req.user.id, content: req.body.content, image: img }); 
+        await newPost.save();
+        
+        const user = await User.findById(req.user.id);
+        
+        // --- 🔴 DATABASE NOTIFICATION ---
+        if(user.followers.length > 0) {
+            const notifications = user.followers.map(followerId => ({
+                recipient: followerId, sender: req.user.id, type: 'post',
+                message: `added a new post.`, relatedId: newPost._id
+            }));
+            await Notification.insertMany(notifications);
+
+            // --- 🔴 PUSH NOTIFICATION TO FOLLOWERS ---
+            // Yahan hum loop chala kar sabko bhej rahe hain taaki helper function ka logic use ho
+            // (Note: Production me 'sendEachForMulticast' better hota hai, par ye logic simple rakhega)
+            user.followers.forEach(async (followerId) => {
+                await sendPushNotification(
+                    followerId, 
+                    req.body.content || "Check out the new photo!", 
+                    "post", 
+                    user, 
+                    newPost._id, 
+                    img // 🔥 Yahan Post Image pass kar rahe hain
+                );
+            });
+        }
+        res.json(newPost);
+    } catch(e) { 
+        console.error(e);
+        res.status(500).json({error: "Error"}); 
+    }
+});
 // --- SMART PUSH NOTIFICATION HELPER (Single User) ---
-const sendPushNotification = async (receiverId, bodyText, type, senderData) => {
+/*const sendPushNotification = async (receiverId, bodyText, type, senderData) => {
   try {
     const receiver = await User.findById(receiverId);
     
@@ -47,7 +85,7 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData) => {
   } catch (error) {
     console.log("❌ Notification Error:", error.message);
   }
-};
+};*/
 
 require("dotenv").config();
 const express = require("express");
@@ -503,7 +541,18 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
             post.likes.push(req.user.id);
             if(post.userId.toString() !== req.user.id) {
                 await new Notification({ recipient: post.userId, sender: req.user.id, type: 'like', message: 'liked your post.', relatedId: post._id }).save();
-                await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me);
+                /*await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me);*/
+                // ... inside like route ...
+await sendPushNotification(
+    post.userId, 
+    `${me.name} liked your post.`, 
+    "like", 
+    me, 
+    post._id, 
+    post.image // 🔥 Ye zaruri hai taaki like notification me post dikhe
+);
+
+            
             }
         }
         await post.save(); res.json(post.likes);
@@ -525,7 +574,16 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
                 message: 'commented on your post.', 
                 relatedId: post._id 
             }).save();
-            await sendPushNotification(post.userId, `${user.name} commented on your post.`, "comment", user);
+            /*await sendPushNotification(post.userId, `${user.name} commented on your post.`, "comment", user);*/
+            // ... inside comment route ...
+await sendPushNotification(
+    post.userId, 
+    `${user.name} commented: ${req.body.text}`, 
+    "comment", 
+    user, 
+    post._id, 
+    post.image // 🔥 Ye zaruri hai
+);
         }
         res.json(post.comments);
     } catch (e) { res.status(500).json({ error: "Error adding comment" }); }
