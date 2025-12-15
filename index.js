@@ -20,10 +20,10 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
     const receiver = await User.findById(receiverId);
     
     // 🔥 Tumhara Custom Logo URL
-    const DEFAULT_ICON = "https://i.ibb.co/PG8q0bgp/Screenshot-2025-12-10-at-8-01-33-AM.png";
+    /*const DEFAULT_ICON = "https://i.ibb.co/PG8q0bgp/Screenshot-2025-12-10-at-8-01-33-AM.png";*/
 
     const senderName = senderData.name || "Zobbly User";
-    let notificationImage = DEFAULT_ICON; // Default image
+    const senderPhoto = senderData.photo || "";  // Default image
 
     // LOGIC: Image kya dikhani hai?
     if ((type === 'like' || type === 'comment') && postImage) {
