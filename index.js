@@ -317,23 +317,64 @@ app.get("/api/user/profile/:id", async (req, res) => {
 });
 
 // Follow
+// ✅ FOLLOW/UNFOLLOW (Fixed: String Comparison & Atomic Updates)
 app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
     try {
-        const targetId = req.params.id; const myId = req.user.id;       
+        const targetId = req.params.id; 
+        const myId = req.user.id;        
+        
         if(targetId === myId) return res.status(400).json({error: "Cannot follow yourself"});
+        
+        // 1. Data fetch karein
         const targetUser = await User.findById(targetId);
         const me = await User.findById(myId);
+
+        if (!targetUser || !me) return res.status(404).json({error: "User not found"});
+
+        // 🔥 FIX: ID ko String banakar check karein (Ye line sabse important hai)
+        const isFollowing = targetUser.followers.some(id => id.toString() === myId);
+
         let status = "";
-        if(targetUser.followers.includes(myId)) {
-            targetUser.followers.pull(myId); me.following.pull(targetId); status = "unfollowed";
+
+        if(isFollowing) {
+            // --- UNFOLLOW LOGIC ---
+            // $pull ka use karein (Direct remove)
+            await User.findByIdAndUpdate(targetId, { $pull: { followers: myId } });
+            await User.findByIdAndUpdate(myId, { $pull: { following: targetId } });
+            status = "unfollowed";
         } else {
-            targetUser.followers.push(myId); me.following.push(targetId); status = "followed";
-            await new Notification({ recipient: targetId, sender: myId, type: 'follow', message: `${me.name} started following you.`, relatedId: myId }).save();
-            await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me);
+            // --- FOLLOW LOGIC ---
+            // $addToSet ka use karein (Duplicate se bachne ke liye)
+            await User.findByIdAndUpdate(targetId, { $addToSet: { followers: myId } });
+            await User.findByIdAndUpdate(myId, { $addToSet: { following: targetId } });
+            status = "followed";
+
+            // --- NOTIFICATIONS ---
+            // Check karein duplicate notification na bane
+            const existingNotif = await Notification.findOne({ recipient: targetId, sender: myId, type: 'follow' });
+            
+            if (!existingNotif) {
+                await new Notification({ 
+                    recipient: targetId, 
+                    sender: myId, 
+                    type: 'follow', 
+                    message: `${me.name} started following you.`, 
+                    relatedId: myId 
+                }).save();
+                
+                // Push Notification (Pass me._id so click opens profile)
+                await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
+            }
         }
-        await targetUser.save(); await me.save();
-        res.json({ status: status, followersCount: targetUser.followers.length });
-    } catch(e) { res.status(500).json({error: "Error"}); }
+
+        // Updated count bhejein
+        const updatedTarget = await User.findById(targetId);
+        res.json({ status: status, followersCount: updatedTarget.followers.length });
+
+    } catch(e) { 
+        console.error(e);
+        res.status(500).json({error: "Error"}); 
+    }
 });
 
 // User Actions
