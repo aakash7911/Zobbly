@@ -20,10 +20,10 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
     const receiver = await User.findById(receiverId);
     
     // 🔥 Tumhara Custom Logo URL
-    /*const DEFAULT_ICON = "https://i.ibb.co/PG8q0bgp/Screenshot-2025-12-10-at-8-01-33-AM.png";*/
+    const DEFAULT_ICON = "https://i.ibb.co/PG8q0bgp/Screenshot-2025-12-10-at-8-01-33-AM.png";
 
     const senderName = senderData.name || "Zobbly User";
-    const senderPhoto = senderData.photo || "";  // Default image
+    let notificationImage = DEFAULT_ICON;  // Default image
 
     // LOGIC: Image kya dikhani hai?
     if ((type === 'like' || type === 'comment') && postImage) {
@@ -371,8 +371,61 @@ app.get("/api/user/profile/:id", async (req, res) => {
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
-// Follow
+
+// ✅ FOLLOW/UNFOLLOW (Fixed Logic)
 app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
+    try {
+        const targetId = req.params.id; 
+        const myId = req.user.id;        
+        
+        if(targetId === myId) return res.status(400).json({error: "Cannot follow yourself"});
+        
+        const targetUser = await User.findById(targetId);
+        const me = await User.findById(myId);
+
+        if (!targetUser || !me) return res.status(404).json({error: "User not found"});
+
+        // 🔥 FIX: ID ko String me convert karke check karein
+        const isFollowing = targetUser.followers.some(id => id.toString() === myId);
+
+        let status = "";
+
+        if(isFollowing) {
+            // Unfollow Logic
+            targetUser.followers = targetUser.followers.filter(id => id.toString() !== myId);
+            me.following = me.following.filter(id => id.toString() !== targetId);
+            status = "unfollowed";
+        } else {
+            // Follow Logic
+            targetUser.followers.push(myId);
+            me.following.push(targetId);
+            status = "followed";
+
+            // Database Notification
+            await new Notification({ 
+                recipient: targetId, 
+                sender: myId, 
+                type: 'follow', 
+                message: `${me.name} started following you.`, 
+                relatedId: myId 
+            }).save();
+            
+            // Push Notification
+            // Note: Hum me._id bhej rahe hain taaki click karne par profile khule
+            await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
+        }
+
+        await targetUser.save(); 
+        await me.save();
+        
+        res.json({ status: status, followersCount: targetUser.followers.length });
+    } catch(e) { 
+        console.error(e);
+        res.status(500).json({error: "Error"}); 
+    }
+});
+// Follow
+/*app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
     try {
         const targetId = req.params.id; const myId = req.user.id;       
         if(targetId === myId) return res.status(400).json({error: "Cannot follow yourself"});
@@ -384,18 +437,14 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
         } else {
             targetUser.followers.push(myId); me.following.push(targetId); status = "followed";
             await new Notification({ recipient: targetId, sender: myId, type: 'follow', message: `${me.name} started following you.`, relatedId: myId }).save();
-            /*await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me);*/
-            if (!targetUser.followers.includes(myId)) {
-    // ... push logic ...
-    
-    // 👇 CHANGE: Added me._id so click opens profile
-    await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
+            /await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me);
+   
 }
         }
         await targetUser.save(); await me.save();
         res.json({ status: status, followersCount: targetUser.followers.length });
     } catch(e) { res.status(500).json({error: "Error"}); }
-});
+});*/
 
 // User Actions
 app.put("/api/user/update", verifyToken, async (req, res) => { try { await User.findByIdAndUpdate(req.user.id, { name: req.body.name, headline: req.body.headline }); res.json({ message: "Updated" }); } catch(e) { res.status(500).json({error:"Error"}); } });
