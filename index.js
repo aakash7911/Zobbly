@@ -13,62 +13,9 @@ try {
 }
 
 // --- SMART PUSH NOTIFICATION HELPER (Updated) ---
-// ✅ CREATE POST (Updated for Followers Notification with Image)
-// --- SMART PUSH NOTIFICATION HELPER (Updated) ---
-const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId, postImage = null) => {
-  try {
-    const receiver = await User.findById(receiverId);
-    
-    // 🔥 Tumhara Custom Logo URL
-    const DEFAULT_ICON = "https://i.ibb.co/PG8q0bgp/Screenshot-2025-12-10-at-8-01-33-AM.png";
 
-    const senderName = senderData.name || "Zobbly User";
-    let notificationImage = DEFAULT_ICON;  // Default image
-
-    // LOGIC: Image kya dikhani hai?
-    if ((type === 'like' || type === 'comment') && postImage) {
-        notificationImage = postImage; // Post ki photo
-    } else if (type === 'message' || type === 'follow') {
-        notificationImage = senderData.photo || DEFAULT_ICON; // User ki photo ya Logo
-    }
-
-    let title = "New Notification";
-    if (type === 'follow') title = "New Follower";
-    if (type === 'like') title = "New Like";
-    if (type === 'comment') title = "New Comment";
-    if (type === 'message') title = `Message from ${senderName}`;
-
-    if (receiver && receiver.fcmToken) {
-      await admin.messaging().send({
-        token: receiver.fcmToken,
-        notification: {
-          title: title,
-          body: bodyText,
-          image: notificationImage, // Android notification tray image
-        },
-        data: {
-          type: type,
-          relatedId: relatedId ? relatedId.toString() : "", // 🔥 Ye ID click par sahi jagah le jayegi
-          senderName: senderName,
-          senderPhoto: senderData.photo || "",
-          click_action: "FLUTTER_NOTIFICATION_CLICK"
-        },
-        android: {
-            notification: {
-                imageUrl: notificationImage,
-                icon: 'stock_ticker_update', // Default small icon resource name (Android side)
-                color: '#7f5af0' // Purple color matching your theme
-            }
-        }
-      });
-      console.log(`✅ Notification Sent to ${receiver.name} | Type: ${type}`);
-    }
-  } catch (error) {
-    console.log("❌ Notification Error:", error.message);
-  }
-};
 // --- SMART PUSH NOTIFICATION HELPER (Single User) ---
-/*const sendPushNotification = async (receiverId, bodyText, type, senderData) => {
+const sendPushNotification = async (receiverId, bodyText, type, senderData) => {
   try {
     const receiver = await User.findById(receiverId);
     
@@ -102,7 +49,7 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
   } catch (error) {
     console.log("❌ Notification Error:", error.message);
   }
-};*/
+};
 
 require("dotenv").config();
 const express = require("express");
@@ -373,59 +320,9 @@ app.get("/api/user/profile/:id", async (req, res) => {
 
 
 // ✅ FOLLOW/UNFOLLOW (Fixed Logic)
-app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
-    try {
-        const targetId = req.params.id; 
-        const myId = req.user.id;        
-        
-        if(targetId === myId) return res.status(400).json({error: "Cannot follow yourself"});
-        
-        const targetUser = await User.findById(targetId);
-        const me = await User.findById(myId);
 
-        if (!targetUser || !me) return res.status(404).json({error: "User not found"});
-
-        // 🔥 FIX: ID ko String me convert karke check karein
-        const isFollowing = targetUser.followers.some(id => id.toString() === myId);
-
-        let status = "";
-
-        if(isFollowing) {
-            // Unfollow Logic
-            targetUser.followers = targetUser.followers.filter(id => id.toString() !== myId);
-            me.following = me.following.filter(id => id.toString() !== targetId);
-            status = "unfollowed";
-        } else {
-            // Follow Logic
-            targetUser.followers.push(myId);
-            me.following.push(targetId);
-            status = "followed";
-
-            // Database Notification
-            await new Notification({ 
-                recipient: targetId, 
-                sender: myId, 
-                type: 'follow', 
-                message: `${me.name} started following you.`, 
-                relatedId: myId 
-            }).save();
-            
-            // Push Notification
-            // Note: Hum me._id bhej rahe hain taaki click karne par profile khule
-            await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
-        }
-
-        await targetUser.save(); 
-        await me.save();
-        
-        res.json({ status: status, followersCount: targetUser.followers.length });
-    } catch(e) { 
-        console.error(e);
-        res.status(500).json({error: "Error"}); 
-    }
-});
 // Follow
-/*app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
+app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
     try {
         const targetId = req.params.id; const myId = req.user.id;       
         if(targetId === myId) return res.status(400).json({error: "Cannot follow yourself"});
@@ -444,7 +341,7 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
         await targetUser.save(); await me.save();
         res.json({ status: status, followersCount: targetUser.followers.length });
     } catch(e) { res.status(500).json({error: "Error"}); }
-});*/
+});
 
 // User Actions
 app.put("/api/user/update", verifyToken, async (req, res) => { try { await User.findByIdAndUpdate(req.user.id, { name: req.body.name, headline: req.body.headline }); res.json({ message: "Updated" }); } catch(e) { res.status(500).json({error:"Error"}); } });
@@ -613,8 +510,8 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
             post.likes.push(req.user.id);
             if(post.userId.toString() !== req.user.id) {
                 await new Notification({ recipient: post.userId, sender: req.user.id, type: 'like', message: 'liked your post.', relatedId: post._id }).save();
-                /*await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me);*/
-                await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me, post._id, post.image);
+                await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me);
+                
       
             }
         }
@@ -637,8 +534,8 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
                 message: 'commented on your post.', 
                 relatedId: post._id 
             }).save();
-            /*await sendPushNotification(post.userId, `${user.name} commented on your post.`, "comment", user);*/
-            await sendPushNotification(post.userId, `${user.name} commented: ${req.body.text}`, "comment", user, post._id, post.image);
+            await sendPushNotification(post.userId, `${user.name} commented on your post.`, "comment", user);
+            
 
         }
         res.json(post.comments);
