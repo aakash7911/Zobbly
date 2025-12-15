@@ -1,4 +1,4 @@
-// --- FIREBASE ADMIN SETUP (Added for Push Notifications) ---
+// --- FIREBASE ADMIN SETUP (Required for Push Notifications) ---
 const admin = require("firebase-admin");
 
 // ⚠️ IMPORTANT: Is file ko apne folder me rakhein (Firebase Console -> Project Settings -> Service Accounts -> Generate Key)
@@ -12,8 +12,9 @@ try {
     console.log("⚠️ Firebase Key missing! Notification nahi jayega. (zobbly-firebase-adminsdk.json check karein)");
 }
 
-// --- SMART PUSH NOTIFICATION HELPER (Single User) ---
-const sendPushNotification = async (receiverId, bodyText, type, senderData) => {
+// --- SMART PUSH NOTIFICATION HELPER (Updated for Deep Linking) ---
+// relatedId: Post ID (agar like/comment hai) YA User ID (agar follow/message hai)
+const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "") => {
   try {
     const receiver = await User.findById(receiverId);
     
@@ -25,24 +26,31 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData) => {
     if (type === 'like') title = "New Like";
     if (type === 'comment') title = "New Comment";
     if (type === 'message') title = `Message from ${senderName}`;
+    if (type === 'post') title = `New Post from ${senderName}`;
+
+    // Ensure relatedId is a string
+    const finalRelatedId = relatedId ? relatedId.toString() : "";
 
     if (receiver && receiver.fcmToken) {
       await admin.messaging().send({
         token: receiver.fcmToken,
+        // 1. Notification Block: Lock screen/System tray me dikhega
         notification: {
           title: title,
           body: bodyText,
-          image: senderPhoto, 
+          image: senderPhoto, // Notification me sender ka photo
         },
+        // 2. Data Block: Click karne par App sahi jagah khulega
         data: {
-          type: type,
+          type: type, // 'like', 'comment', 'follow', 'message', 'post'
+          relatedId: finalRelatedId, // Post ID ya User ID
           senderName: senderName,
           senderPhoto: senderPhoto,
-          time: new Date().toISOString(),
-          click_action: "FLUTTER_NOTIFICATION_CLICK"
+          click_action: "FLUTTER_NOTIFICATION_CLICK", // Standard action
+          sound: "default"
         }
       });
-      console.log(`✅ Smart Notification Sent to ${receiver.name}`);
+      console.log(`✅ Smart Notification Sent to ${receiver.name} (Type: ${type}, ID: ${finalRelatedId})`);
     }
   } catch (error) {
     console.log("❌ Notification Error:", error.message);
@@ -65,7 +73,7 @@ const PORT = process.env.PORT || 5000;
 
 // Base Route
 app.get('/', (req, res) => {
-  res.send("Hello! Server is Running (Zobbly Advanced v2)");
+  res.send("Hello! Server is Running (Zobbly Advanced v2 with Deep Linking)");
 });
 
 // 📁 Create Uploads Folder
@@ -96,8 +104,8 @@ const userSchema = new mongoose.Schema({
   email: { type: String, unique: true, required: true },
   password: { type: String, required: true },
   
-  fcmToken: { type: String }, 
-
+  fcmToken: { type: String }, // Firebase Token for Push Notif
+  
   headline: { type: String, default: "Zobbly User" },
   photo: { type: String, default: "" },
   country: { type: String, default: "India" },
@@ -316,8 +324,7 @@ app.get("/api/user/profile/:id", async (req, res) => {
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
-// Follow
-// ✅ FOLLOW/UNFOLLOW (Fixed: String Comparison & Atomic Updates)
+// ✅ FOLLOW/UNFOLLOW (Fixed & Deep Linking Added)
 app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
     try {
         const targetId = req.params.id; 
@@ -325,32 +332,23 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
         
         if(targetId === myId) return res.status(400).json({error: "Cannot follow yourself"});
         
-        // 1. Data fetch karein
         const targetUser = await User.findById(targetId);
         const me = await User.findById(myId);
 
         if (!targetUser || !me) return res.status(404).json({error: "User not found"});
 
-        // 🔥 FIX: ID ko String banakar check karein (Ye line sabse important hai)
         const isFollowing = targetUser.followers.some(id => id.toString() === myId);
-
         let status = "";
 
         if(isFollowing) {
-            // --- UNFOLLOW LOGIC ---
-            // $pull ka use karein (Direct remove)
             await User.findByIdAndUpdate(targetId, { $pull: { followers: myId } });
             await User.findByIdAndUpdate(myId, { $pull: { following: targetId } });
             status = "unfollowed";
         } else {
-            // --- FOLLOW LOGIC ---
-            // $addToSet ka use karein (Duplicate se bachne ke liye)
             await User.findByIdAndUpdate(targetId, { $addToSet: { followers: myId } });
             await User.findByIdAndUpdate(myId, { $addToSet: { following: targetId } });
             status = "followed";
 
-            // --- NOTIFICATIONS ---
-            // Check karein duplicate notification na bane
             const existingNotif = await Notification.findOne({ recipient: targetId, sender: myId, type: 'follow' });
             
             if (!existingNotif) {
@@ -362,12 +360,10 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
                     relatedId: myId 
                 }).save();
                 
-                // Push Notification (Pass me._id so click opens profile)
+                // 🔔 SEND PUSH: relatedId = myId (sender's profile to open)
                 await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
             }
         }
-
-        // Updated count bhejein
         const updatedTarget = await User.findById(targetId);
         res.json({ status: status, followersCount: updatedTarget.followers.length });
 
@@ -441,7 +437,7 @@ app.post('/api/posts/report/:id', verifyToken, async (req, res) => {
 
 // --- FEED & POSTS ---
 
-// ✅ CREATE POST (UPDATED FOR GLOBAL PUSH IF zobbly.com)
+// ✅ CREATE POST (Deep Linking Added)
 app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (req, res) => {
     try {
         const img = req.file ? `https://zobbly.onrender.com/uploads/${req.file.filename}` : "";
@@ -466,7 +462,6 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
             // Case 1: Agar User "zobbly.com" hai -> Send to EVERYONE
             if (user.username === "zobbly.com") {
                 console.log("📢 zobbly.com posted! Preparing Global Broadcast...");
-                // Fetch All users except sender who have Token
                 const allUsers = await User.find({ 
                     _id: { $ne: req.user.id }, 
                     fcmToken: { $exists: true, $ne: "" } 
@@ -492,7 +487,7 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
                     },
                     data: {
                         type: "post",
-                        relatedId: newPost._id.toString(),
+                        relatedId: newPost._id.toString(), // 🔔 relatedId = PostID
                         click_action: "FLUTTER_NOTIFICATION_CLICK"
                     },
                     tokens: tokens
@@ -535,6 +530,7 @@ app.get("/api/posts", verifyToken, async (req, res) => {
 app.get("/api/my-posts", verifyToken, async (req, res) => { const posts = await Post.find({ userId: req.user.id }).sort({ createdAt: -1 }); res.json(posts); });
 app.delete("/api/posts/:id", verifyToken, async (req, res) => { await Post.findOneAndDelete({ _id: req.params.id, userId: req.user.id }); res.json({ message: "Deleted" }); });
 
+// ✅ LIKE ROUTE (Deep Linking Added)
 app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
     try {
         const post = await Post.findById(req.params.id);
@@ -544,13 +540,16 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
             post.likes.push(req.user.id);
             if(post.userId.toString() !== req.user.id) {
                 await new Notification({ recipient: post.userId, sender: req.user.id, type: 'like', message: 'liked your post.', relatedId: post._id }).save();
-                await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me);
+                
+                // 🔔 SEND PUSH: relatedId = post._id (open the post)
+                await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me, post._id);
             }
         }
         await post.save(); res.json(post.likes);
     } catch (e) { res.status(500).json({error: "Error"}); }
 });
 
+// ✅ COMMENT ROUTE (Deep Linking Added)
 app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
     try {
         const user = await User.findById(req.user.id); 
@@ -566,7 +565,9 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
                 message: 'commented on your post.', 
                 relatedId: post._id 
             }).save();
-            await sendPushNotification(post.userId, `${user.name} commented on your post.`, "comment", user);
+            
+            // 🔔 SEND PUSH: relatedId = post._id (open the post)
+            await sendPushNotification(post.userId, `${user.name} commented on your post.`, "comment", user, post._id);
         }
         res.json(post.comments);
     } catch (e) { res.status(500).json({ error: "Error adding comment" }); }
@@ -612,18 +613,18 @@ app.get("/api/chat/conversations", verifyToken, async (req, res) => {
 });
 app.get("/api/messages/:otherId", verifyToken, async (req, res) => { const msgs = await Message.find({ $or: [{ senderId: req.user.id, receiverId: req.params.otherId }, { senderId: req.params.otherId, receiverId: req.user.id }] }).sort({ timestamp: 1 }); res.json(msgs); });
 
-// ✅ SEND MESSAGE (Updated for Notification)
+// ✅ SEND MESSAGE (Deep Linking Added)
 app.post("/api/messages", verifyToken, async (req, res) => { 
     try {
         await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: req.body.content }).save(); 
         
-        // DB Notification (To show badge)
+        // DB Notification (Badge)
         const existing = await Notification.findOne({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', isRead: false });
         if(!existing) await new Notification({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', message: `sent you a message.`, relatedId: req.user.id }).save();
         
-        // 🔥 PUSH NOTIFICATION TO RECEIVER
+        // 🔔 PUSH NOTIFICATION: relatedId = sender._id (open the chat)
         const sender = await User.findById(req.user.id);
-        await sendPushNotification(req.body.receiverId, `${sender.name}: ${req.body.content}`, "message", sender);
+        await sendPushNotification(req.body.receiverId, `${sender.name}: ${req.body.content}`, "message", sender, sender._id);
 
         res.json({ message: "Sent" });
     } catch(e) { res.status(500).json({error: "Error"}); }
