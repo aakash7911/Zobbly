@@ -384,7 +384,13 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
         } else {
             targetUser.followers.push(myId); me.following.push(targetId); status = "followed";
             await new Notification({ recipient: targetId, sender: myId, type: 'follow', message: `${me.name} started following you.`, relatedId: myId }).save();
-            await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me);
+            /*await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me);*/
+            if (!targetUser.followers.includes(myId)) {
+    // ... push logic ...
+    
+    // 👇 CHANGE: Added me._id so click opens profile
+    await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
+}
         }
         await targetUser.save(); await me.save();
         res.json({ status: status, followersCount: targetUser.followers.length });
