@@ -14,42 +14,59 @@ try {
 
 // --- SMART PUSH NOTIFICATION HELPER (Updated) ---
 // ✅ CREATE POST (Updated for Followers Notification with Image)
-app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (req, res) => {
-    try {
-        const img = req.file ? `https://zobbly.onrender.com/uploads/${req.file.filename}` : "";
-        const newPost = new Post({ userId: req.user.id, content: req.body.content, image: img }); 
-        await newPost.save();
-        
-        const user = await User.findById(req.user.id);
-        
-        // --- 🔴 DATABASE NOTIFICATION ---
-        if(user.followers.length > 0) {
-            const notifications = user.followers.map(followerId => ({
-                recipient: followerId, sender: req.user.id, type: 'post',
-                message: `added a new post.`, relatedId: newPost._id
-            }));
-            await Notification.insertMany(notifications);
+// --- SMART PUSH NOTIFICATION HELPER (Updated) ---
+const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId, postImage = null) => {
+  try {
+    const receiver = await User.findById(receiverId);
+    
+    // 🔥 Tumhara Custom Logo URL
+    const DEFAULT_ICON = "https://i.ibb.co/PG8q0bgp/Screenshot-2025-12-10-at-8-01-33-AM.png";
 
-            // --- 🔴 PUSH NOTIFICATION TO FOLLOWERS ---
-            // Yahan hum loop chala kar sabko bhej rahe hain taaki helper function ka logic use ho
-            // (Note: Production me 'sendEachForMulticast' better hota hai, par ye logic simple rakhega)
-            user.followers.forEach(async (followerId) => {
-                await sendPushNotification(
-                    followerId, 
-                    req.body.content || "Check out the new photo!", 
-                    "post", 
-                    user, 
-                    newPost._id, 
-                    img // 🔥 Yahan Post Image pass kar rahe hain
-                );
-            });
-        }
-        res.json(newPost);
-    } catch(e) { 
-        console.error(e);
-        res.status(500).json({error: "Error"}); 
+    const senderName = senderData.name || "Zobbly User";
+    let notificationImage = DEFAULT_ICON; // Default image
+
+    // LOGIC: Image kya dikhani hai?
+    if ((type === 'like' || type === 'comment') && postImage) {
+        notificationImage = postImage; // Post ki photo
+    } else if (type === 'message' || type === 'follow') {
+        notificationImage = senderData.photo || DEFAULT_ICON; // User ki photo ya Logo
     }
-});
+
+    let title = "New Notification";
+    if (type === 'follow') title = "New Follower";
+    if (type === 'like') title = "New Like";
+    if (type === 'comment') title = "New Comment";
+    if (type === 'message') title = `Message from ${senderName}`;
+
+    if (receiver && receiver.fcmToken) {
+      await admin.messaging().send({
+        token: receiver.fcmToken,
+        notification: {
+          title: title,
+          body: bodyText,
+          image: notificationImage, // Android notification tray image
+        },
+        data: {
+          type: type,
+          relatedId: relatedId ? relatedId.toString() : "", // 🔥 Ye ID click par sahi jagah le jayegi
+          senderName: senderName,
+          senderPhoto: senderData.photo || "",
+          click_action: "FLUTTER_NOTIFICATION_CLICK"
+        },
+        android: {
+            notification: {
+                imageUrl: notificationImage,
+                icon: 'stock_ticker_update', // Default small icon resource name (Android side)
+                color: '#7f5af0' // Purple color matching your theme
+            }
+        }
+      });
+      console.log(`✅ Notification Sent to ${receiver.name} | Type: ${type}`);
+    }
+  } catch (error) {
+    console.log("❌ Notification Error:", error.message);
+  }
+};
 // --- SMART PUSH NOTIFICATION HELPER (Single User) ---
 /*const sendPushNotification = async (receiverId, bodyText, type, senderData) => {
   try {
@@ -542,17 +559,8 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
             if(post.userId.toString() !== req.user.id) {
                 await new Notification({ recipient: post.userId, sender: req.user.id, type: 'like', message: 'liked your post.', relatedId: post._id }).save();
                 /*await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me);*/
-                // ... inside like route ...
-await sendPushNotification(
-    post.userId, 
-    `${me.name} liked your post.`, 
-    "like", 
-    me, 
-    post._id, 
-    post.image // 🔥 Ye zaruri hai taaki like notification me post dikhe
-);
-
-            
+                await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me, post._id, post.image);
+      
             }
         }
         await post.save(); res.json(post.likes);
@@ -575,15 +583,8 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
                 relatedId: post._id 
             }).save();
             /*await sendPushNotification(post.userId, `${user.name} commented on your post.`, "comment", user);*/
-            // ... inside comment route ...
-await sendPushNotification(
-    post.userId, 
-    `${user.name} commented: ${req.body.text}`, 
-    "comment", 
-    user, 
-    post._id, 
-    post.image // 🔥 Ye zaruri hai
-);
+            await sendPushNotification(post.userId, `${user.name} commented: ${req.body.text}`, "comment", user, post._id, post.image);
+
         }
         res.json(post.comments);
     } catch (e) { res.status(500).json({ error: "Error adding comment" }); }
