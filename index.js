@@ -1,7 +1,7 @@
 // --- FIREBASE ADMIN SETUP (Required for Push Notifications) ---
 const admin = require("firebase-admin");
 
-// ⚠️ IMPORTANT: Is file ko apne folder me rakhein (Firebase Console -> Project Settings -> Service Accounts -> Generate Key)
+// ⚠️ IMPORTANT: Is file ko apne folder me rakhein
 try {
     const serviceAccount = require("./zobbly-firebase-adminsdk.json");
     admin.initializeApp({
@@ -9,48 +9,69 @@ try {
     });
     console.log("✅ Firebase Admin Initialized");
 } catch (error) {
-    console.log("⚠️ Firebase Key missing! Notification nahi jayega. (zobbly-firebase-adminsdk.json check karein)");
+    console.log("⚠️ Firebase Key missing! Notification nahi jayega.");
 }
 
-// --- SMART PUSH NOTIFICATION HELPER (Updated for Deep Linking) ---
-// relatedId: Post ID (agar like/comment hai) YA User ID (agar follow/message hai)
-const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "") => {
+// --- 🛠️ URL HELPER (Images ko fix karne ke liye) ---
+// Ye function check karega ki URL full hai ya nahi. Agar relative hai (/uploads/...) to uske aage domain lagayega.
+const formatUrl = (url) => {
+    if (!url || url === "") return "";
+    if (url.startsWith("http")) return url; 
+    // 👇 Apni Render URL yahan pakka check karein
+    return `https://zobbly.onrender.com${url.startsWith('/') ? '' : '/'}${url}`; 
+};
+
+// --- 🔥 SMART PUSH NOTIFICATION HELPER (Fixed Images & Follow) ---
+// relatedId: Post ID (like/comment) OR User ID (follow/message)
+// postImage: Agar notification kisi Photo Post ke baare me hai, to wo photo pass karein
+const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
   try {
     const receiver = await User.findById(receiverId);
     
+    // Sender Details
     const senderName = senderData.name || "Zobbly User";
-    const senderPhoto = senderData.photo || ""; 
+    
+    // 1. Sender Photo (Chota Icon banega)
+    const senderPhotoUrl = formatUrl(senderData.photo);
+    
+    // 2. Main Image (Notification me badi dikhegi)
+    // Agar Post Image hai to wo dikhao, nahi to Sender ki photo dikhao
+    const bigPictureUrl = postImage ? formatUrl(postImage) : senderPhotoUrl;
 
-    let title = "New Notification";
+    let title = "Zobbly";
     if (type === 'follow') title = "New Follower";
     if (type === 'like') title = "New Like";
     if (type === 'comment') title = "New Comment";
-    if (type === 'message') title = `Message from ${senderName}`;
+    if (type === 'message') title = senderName; // Message me sender ka naam title hoga
     if (type === 'post') title = `New Post from ${senderName}`;
 
-    // Ensure relatedId is a string
     const finalRelatedId = relatedId ? relatedId.toString() : "";
 
     if (receiver && receiver.fcmToken) {
       await admin.messaging().send({
         token: receiver.fcmToken,
-        // 1. Notification Block: Lock screen/System tray me dikhega
         notification: {
           title: title,
           body: bodyText,
-          image: senderPhoto, // Notification me sender ka photo
+          image: bigPictureUrl, // 🔥 Badi Image
         },
-        // 2. Data Block: Click karne par App sahi jagah khulega
+        // Android Specific Settings (Icon & Color)
+        android: {
+            notification: {
+                imageUrl: bigPictureUrl,
+                icon: 'stock_ticker_update', // Make sure ye icon app me ho, nahi to default aayega
+                color: '#7e22ce' 
+            }
+        },
         data: {
-          type: type, // 'like', 'comment', 'follow', 'message', 'post'
-          relatedId: finalRelatedId, // Post ID ya User ID
+          type: type, 
+          relatedId: finalRelatedId, 
           senderName: senderName,
-          senderPhoto: senderPhoto,
-          click_action: "FLUTTER_NOTIFICATION_CLICK", // Standard action
-          sound: "default"
+          senderPhoto: senderPhotoUrl, 
+          click_action: "FLUTTER_NOTIFICATION_CLICK"
         }
       });
-      console.log(`✅ Smart Notification Sent to ${receiver.name} (Type: ${type}, ID: ${finalRelatedId})`);
+      console.log(`✅ Notification Sent to ${receiver.name} | Type: ${type}`);
     }
   } catch (error) {
     console.log("❌ Notification Error:", error.message);
@@ -73,7 +94,7 @@ const PORT = process.env.PORT || 5000;
 
 // Base Route
 app.get('/', (req, res) => {
-  res.send("Hello! Server is Running (Zobbly Advanced v2 with Deep Linking)");
+  res.send("Hello! Server is Running (Zobbly Ultimate v3)");
 });
 
 // 📁 Create Uploads Folder
@@ -104,7 +125,7 @@ const userSchema = new mongoose.Schema({
   email: { type: String, unique: true, required: true },
   password: { type: String, required: true },
   
-  fcmToken: { type: String }, // Firebase Token for Push Notif
+  fcmToken: { type: String }, 
   
   headline: { type: String, default: "Zobbly User" },
   photo: { type: String, default: "" },
@@ -324,7 +345,7 @@ app.get("/api/user/profile/:id", async (req, res) => {
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
-// ✅ FOLLOW/UNFOLLOW (Fixed & Deep Linking Added)
+// ✅ FOLLOW/UNFOLLOW (FIXED: Always sends push notification)
 app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
     try {
         const targetId = req.params.id; 
@@ -341,28 +362,28 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
         let status = "";
 
         if(isFollowing) {
+            // UNFOLLOW
             await User.findByIdAndUpdate(targetId, { $pull: { followers: myId } });
             await User.findByIdAndUpdate(myId, { $pull: { following: targetId } });
             status = "unfollowed";
         } else {
+            // FOLLOW
             await User.findByIdAndUpdate(targetId, { $addToSet: { followers: myId } });
             await User.findByIdAndUpdate(myId, { $addToSet: { following: targetId } });
             status = "followed";
 
+            // 1. Database Notification (Avoid duplicate entry in DB)
             const existingNotif = await Notification.findOne({ recipient: targetId, sender: myId, type: 'follow' });
-            
             if (!existingNotif) {
                 await new Notification({ 
-                    recipient: targetId, 
-                    sender: myId, 
-                    type: 'follow', 
-                    message: `${me.name} started following you.`, 
-                    relatedId: myId 
+                    recipient: targetId, sender: myId, type: 'follow', 
+                    message: `${me.name} started following you.`, relatedId: myId 
                 }).save();
-                
-                // 🔔 SEND PUSH: relatedId = myId (sender's profile to open)
-                await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
             }
+            
+            // 2. 🔥 PUSH NOTIFICATION (ALWAYS SEND - moved outside the check)
+            // relatedId = myId (Sender's ID) so user can open profile
+            await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
         }
         const updatedTarget = await User.findById(targetId);
         res.json({ status: status, followersCount: updatedTarget.followers.length });
@@ -437,7 +458,7 @@ app.post('/api/posts/report/:id', verifyToken, async (req, res) => {
 
 // --- FEED & POSTS ---
 
-// ✅ CREATE POST (Deep Linking Added)
+// ✅ CREATE POST (Updated with Image Notification)
 app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (req, res) => {
     try {
         const img = req.file ? `https://zobbly.onrender.com/uploads/${req.file.filename}` : "";
@@ -446,7 +467,7 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
         
         const user = await User.findById(req.user.id);
         
-        // --- 🔴 DATABASE NOTIFICATION ---
+        // --- DB NOTIFICATION ---
         if(user.followers.length > 0) {
             const notifications = user.followers.map(followerId => ({
                 recipient: followerId, sender: req.user.id, type: 'post',
@@ -455,11 +476,10 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
             await Notification.insertMany(notifications);
         }
 
-        // --- 🔴 SMART PUSH NOTIFICATION LOGIC ---
+        // --- 🔴 SMART PUSH NOTIFICATION (Fixed Image) ---
         try {
             let tokens = [];
 
-            // Case 1: Agar User "zobbly.com" hai -> Send to EVERYONE
             if (user.username === "zobbly.com") {
                 console.log("📢 zobbly.com posted! Preparing Global Broadcast...");
                 const allUsers = await User.find({ 
@@ -467,9 +487,7 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
                     fcmToken: { $exists: true, $ne: "" } 
                 });
                 tokens = allUsers.map(u => u.fcmToken);
-            } 
-            // Case 2: Normal User -> Send to FOLLOWERS only
-            else {
+            } else {
                 const followers = await User.find({ 
                     _id: { $in: user.followers }, 
                     fcmToken: { $exists: true, $ne: "" } 
@@ -477,17 +495,28 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
                 tokens = followers.map(u => u.fcmToken);
             }
 
-            // Send Notifications (Bulk)
             if (tokens.length > 0) {
+                // Ensure URLs are full
+                const senderPhotoUrl = formatUrl(user.photo);
+                const postImageUrl = formatUrl(img); 
+
                 const message = {
                     notification: {
                         title: `New Post from ${user.name}`,
                         body: req.body.content || "Check out this new post!",
-                        image: img || ""
+                        image: postImageUrl || senderPhotoUrl // Show Post Image if available
+                    },
+                    // Android Specific
+                    android: {
+                        notification: {
+                            imageUrl: postImageUrl || senderPhotoUrl,
+                            icon: 'stock_ticker_update',
+                            color: '#7e22ce'
+                        }
                     },
                     data: {
                         type: "post",
-                        relatedId: newPost._id.toString(), // 🔔 relatedId = PostID
+                        relatedId: newPost._id.toString(),
                         click_action: "FLUTTER_NOTIFICATION_CLICK"
                     },
                     tokens: tokens
@@ -530,7 +559,7 @@ app.get("/api/posts", verifyToken, async (req, res) => {
 app.get("/api/my-posts", verifyToken, async (req, res) => { const posts = await Post.find({ userId: req.user.id }).sort({ createdAt: -1 }); res.json(posts); });
 app.delete("/api/posts/:id", verifyToken, async (req, res) => { await Post.findOneAndDelete({ _id: req.params.id, userId: req.user.id }); res.json({ message: "Deleted" }); });
 
-// ✅ LIKE ROUTE (Deep Linking Added)
+// ✅ LIKE ROUTE (Deep Linking + Image Fix)
 app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
     try {
         const post = await Post.findById(req.params.id);
@@ -541,15 +570,15 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
             if(post.userId.toString() !== req.user.id) {
                 await new Notification({ recipient: post.userId, sender: req.user.id, type: 'like', message: 'liked your post.', relatedId: post._id }).save();
                 
-                // 🔔 SEND PUSH: relatedId = post._id (open the post)
-                await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me, post._id);
+                // 🔔 SEND PUSH: Pass post.image at the end!
+                await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me, post._id, post.image);
             }
         }
         await post.save(); res.json(post.likes);
     } catch (e) { res.status(500).json({error: "Error"}); }
 });
 
-// ✅ COMMENT ROUTE (Deep Linking Added)
+// ✅ COMMENT ROUTE (Deep Linking + Image Fix)
 app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
     try {
         const user = await User.findById(req.user.id); 
@@ -566,8 +595,8 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
                 relatedId: post._id 
             }).save();
             
-            // 🔔 SEND PUSH: relatedId = post._id (open the post)
-            await sendPushNotification(post.userId, `${user.name} commented on your post.`, "comment", user, post._id);
+            // 🔔 SEND PUSH: Pass post.image at the end!
+            await sendPushNotification(post.userId, `${user.name} commented on your post.`, "comment", user, post._id, post.image);
         }
         res.json(post.comments);
     } catch (e) { res.status(500).json({ error: "Error adding comment" }); }
@@ -622,8 +651,9 @@ app.post("/api/messages", verifyToken, async (req, res) => {
         const existing = await Notification.findOne({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', isRead: false });
         if(!existing) await new Notification({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', message: `sent you a message.`, relatedId: req.user.id }).save();
         
-        // 🔔 PUSH NOTIFICATION: relatedId = sender._id (open the chat)
+        // 🔔 PUSH NOTIFICATION
         const sender = await User.findById(req.user.id);
+        // Message me postImage null rehta hai
         await sendPushNotification(req.body.receiverId, `${sender.name}: ${req.body.content}`, "message", sender, sender._id);
 
         res.json({ message: "Sent" });
