@@ -13,17 +13,13 @@ try {
 }
 
 // --- 🛠️ URL HELPER (Images ko fix karne ke liye) ---
-// Ye function check karega ki URL full hai ya nahi. Agar relative hai (/uploads/...) to uske aage domain lagayega.
 const formatUrl = (url) => {
     if (!url || url === "") return "";
     if (url.startsWith("http")) return url; 
-    // 👇 Apni Render URL yahan pakka check karein
     return `https://zobbly.onrender.com${url.startsWith('/') ? '' : '/'}${url}`; 
 };
 
-// --- 🔥 SMART PUSH NOTIFICATION HELPER (Fixed Images & Follow) ---
-// relatedId: Post ID (like/comment) OR User ID (follow/message)
-// postImage: Agar notification kisi Photo Post ke baare me hai, to wo photo pass karein
+// --- 🔥 SMART PUSH NOTIFICATION HELPER ---
 const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
   try {
     const receiver = await User.findById(receiverId);
@@ -31,18 +27,17 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
     // Sender Details
     const senderName = senderData.name || "Zobbly User";
     
-    // 1. Sender Photo (Chota Icon banega)
+    // 1. Sender Photo (Chota Icon)
     const senderPhotoUrl = formatUrl(senderData.photo);
     
     // 2. Main Image (Notification me badi dikhegi)
-    // Agar Post Image hai to wo dikhao, nahi to Sender ki photo dikhao
     const bigPictureUrl = postImage ? formatUrl(postImage) : senderPhotoUrl;
 
     let title = "Zobbly";
     if (type === 'follow') title = "New Follower";
     if (type === 'like') title = "New Like";
     if (type === 'comment') title = "New Comment";
-    if (type === 'message') title = senderName; // Message me sender ka naam title hoga
+    if (type === 'message') title = senderName; 
     if (type === 'post') title = `New Post from ${senderName}`;
 
     const finalRelatedId = relatedId ? relatedId.toString() : "";
@@ -53,13 +48,12 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
         notification: {
           title: title,
           body: bodyText,
-          image: bigPictureUrl, // 🔥 Badi Image
+          image: bigPictureUrl,
         },
-        // Android Specific Settings (Icon & Color)
         android: {
             notification: {
                 imageUrl: bigPictureUrl,
-                icon: 'stock_ticker_update', // Make sure ye icon app me ho, nahi to default aayega
+                icon: 'stock_ticker_update', 
                 color: '#7e22ce' 
             }
         },
@@ -192,6 +186,7 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage });
 
+// ✅ FIX: Middleware ka naam verifyToken hai
 const verifyToken = (req, res, next) => {
   const token = req.header("x-auth-token");
   if (!token) return res.status(401).json({ error: "Access Denied" });
@@ -345,7 +340,7 @@ app.get("/api/user/profile/:id", async (req, res) => {
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
-// ✅ FOLLOW/UNFOLLOW (FIXED: Always sends push notification)
+// ✅ FOLLOW/UNFOLLOW
 app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
     try {
         const targetId = req.params.id; 
@@ -372,7 +367,7 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
             await User.findByIdAndUpdate(myId, { $addToSet: { following: targetId } });
             status = "followed";
 
-            // 1. Database Notification (Avoid duplicate entry in DB)
+            // 1. Database Notification
             const existingNotif = await Notification.findOne({ recipient: targetId, sender: myId, type: 'follow' });
             if (!existingNotif) {
                 await new Notification({ 
@@ -381,8 +376,7 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
                 }).save();
             }
             
-            // 2. 🔥 PUSH NOTIFICATION (ALWAYS SEND - moved outside the check)
-            // relatedId = myId (Sender's ID) so user can open profile
+            // 2. 🔥 PUSH NOTIFICATION
             await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
         }
         const updatedTarget = await User.findById(targetId);
@@ -404,52 +398,53 @@ app.delete("/api/user/experience/:expId", verifyToken, async (req, res) => { con
 app.post("/api/user/upload-photo", verifyToken, upload.single("photo"), async (req, res) => { if (!req.file) return res.status(400).json({ error: "No file" }); const url = `https://zobbly.onrender.com/uploads/${req.file.filename}`; await User.findByIdAndUpdate(req.user.id, { photo: url }); res.json({ photoUrl: url }); });
 app.get("/api/search", verifyToken, async (req, res) => { const users = await User.find({ $or: [ { name: { $regex: req.query.q, $options: "i" } }, { username: { $regex: req.query.q, $options: "i" } } ], _id: { $ne: req.user.id } }).select("name photo email username"); res.json(users); });
 
-// --- BLOCK USER ROUTE (FIXED) ---
-// Isko apne server.js ya index.js me replace karo jahan purana block code tha
-
-app.put('/api/user/block/:id', auth, async (req, res) => {
+// --- ✅ BLOCK USER ROUTE (CRASH FIXED) ---
+// Yahan maine 'auth' ko 'verifyToken' se badal diya hai aur 'return' statements lagaye hain.
+app.put('/api/user/block/:id', verifyToken, async (req, res) => {
     try {
         const userToBlockId = req.params.id;
         const myId = req.user.id;
 
         // 1. Khud ko block nahi kar sakte
         if (userToBlockId === myId) {
-            return res.status(400).json({ msg: "Cannot block yourself" }); // RETURN ZAROORI HAI
+            return res.status(400).json({ msg: "Cannot block yourself" });
         }
 
         const currentUser = await User.findById(myId);
         const userToBlock = await User.findById(userToBlockId);
 
         if (!userToBlock) {
-            return res.status(404).json({ msg: "User not found" }); // RETURN ZAROORI HAI
+            return res.status(404).json({ msg: "User not found" });
         }
+
+        // Initialize blockedUsers array agar wo exist nahi karta
+        if (!currentUser.blockedUsers) currentUser.blockedUsers = [];
 
         // 2. Check agar pehle se blocked hai
         if (currentUser.blockedUsers.includes(userToBlockId)) {
-            // UNBLOCK LOGIC
+            // UNBLOCK
             currentUser.blockedUsers = currentUser.blockedUsers.filter(
                 (id) => id.toString() !== userToBlockId
             );
             await currentUser.save();
-            return res.json({ status: 'unblocked', msg: "User Unblocked" }); // Yahan RETURN lagaya taaki code yahi ruk jaye
+            return res.json({ status: 'unblocked', msg: "User Unblocked" });
         } else {
-            // BLOCK LOGIC
+            // BLOCK
             currentUser.blockedUsers.push(userToBlockId);
             
-            // Agar follow kar rahe the, to unfollow bhi kar do (Optional logic)
+            // Unfollow logic
             if(currentUser.following.includes(userToBlockId)) {
                 currentUser.following = currentUser.following.filter(id => id.toString() !== userToBlockId);
-                userToBlock.followers = userToBlock.followers.filter(id => id.toString() !== myId);
-                await userToBlock.save();
+                // Reduce follower count from other user
+                await User.findByIdAndUpdate(userToBlockId, { $pull: { followers: myId } });
             }
 
             await currentUser.save();
-            return res.json({ status: 'blocked', msg: "User Blocked" }); // RETURN ZAROORI HAI
+            return res.json({ status: 'blocked', msg: "User Blocked" });
         }
 
     } catch (err) {
         console.error("Block Error:", err);
-        // Crash protection: Agar header pehle hi bheja ja chuka hai to dobara mat bhejo
         if (!res.headersSent) {
             return res.status(500).json({ msg: "Server Error" });
         }
@@ -495,7 +490,6 @@ app.post('/api/posts/report/:id', verifyToken, async (req, res) => {
 
 // --- FEED & POSTS ---
 
-// ✅ CREATE POST (Updated with Image Notification)
 app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (req, res) => {
     try {
         const img = req.file ? `https://zobbly.onrender.com/uploads/${req.file.filename}` : "";
@@ -513,7 +507,7 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
             await Notification.insertMany(notifications);
         }
 
-        // --- 🔴 SMART PUSH NOTIFICATION (Fixed Image) ---
+        // --- 🔴 SMART PUSH NOTIFICATION ---
         try {
             let tokens = [];
 
@@ -533,7 +527,6 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
             }
 
             if (tokens.length > 0) {
-                // Ensure URLs are full
                 const senderPhotoUrl = formatUrl(user.photo);
                 const postImageUrl = formatUrl(img); 
 
@@ -541,9 +534,8 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
                     notification: {
                         title: `New Post from ${user.name}`,
                         body: req.body.content || "Check out this new post!",
-                        image: postImageUrl || senderPhotoUrl // Show Post Image if available
+                        image: postImageUrl || senderPhotoUrl 
                     },
-                    // Android Specific
                     android: {
                         notification: {
                             imageUrl: postImageUrl || senderPhotoUrl,
@@ -565,7 +557,6 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
         } catch (pushErr) {
             console.log("❌ Post Push Error:", pushErr.message);
         }
-        // ------------------------------------------
 
         res.json(newPost);
     } catch(e) { res.status(500).json({error: "Error"}); }
@@ -576,7 +567,10 @@ app.get("/api/posts", verifyToken, async (req, res) => {
         const currentUser = await User.findById(req.user.id);
         if(!currentUser) return res.status(404).json({error: "User not found"});
         const myCountry = currentUser.country || "India"; 
+        
+        // Ensure blockedList is always an array
         const blockedList = currentUser.blockedUsers || [];
+        
         let posts = await Post.find({ userId: { $nin: blockedList } })
             .populate("userId", "name photo headline username country")
             .populate("comments.userId", "name photo username") 
@@ -596,7 +590,7 @@ app.get("/api/posts", verifyToken, async (req, res) => {
 app.get("/api/my-posts", verifyToken, async (req, res) => { const posts = await Post.find({ userId: req.user.id }).sort({ createdAt: -1 }); res.json(posts); });
 app.delete("/api/posts/:id", verifyToken, async (req, res) => { await Post.findOneAndDelete({ _id: req.params.id, userId: req.user.id }); res.json({ message: "Deleted" }); });
 
-// ✅ LIKE ROUTE (Deep Linking + Image Fix)
+// ✅ LIKE ROUTE 
 app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
     try {
         const post = await Post.findById(req.params.id);
@@ -607,7 +601,6 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
             if(post.userId.toString() !== req.user.id) {
                 await new Notification({ recipient: post.userId, sender: req.user.id, type: 'like', message: 'liked your post.', relatedId: post._id }).save();
                 
-                // 🔔 SEND PUSH: Pass post.image at the end!
                 await sendPushNotification(post.userId, `${me.name} liked your post.`, "like", me, post._id, post.image);
             }
         }
@@ -615,7 +608,7 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
     } catch (e) { res.status(500).json({error: "Error"}); }
 });
 
-// ✅ COMMENT ROUTE (Deep Linking + Image Fix)
+// ✅ COMMENT ROUTE
 app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
     try {
         const user = await User.findById(req.user.id); 
@@ -632,7 +625,6 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
                 relatedId: post._id 
             }).save();
             
-            // 🔔 SEND PUSH: Pass post.image at the end!
             await sendPushNotification(post.userId, `${user.name} commented on your post.`, "comment", user, post._id, post.image);
         }
         res.json(post.comments);
@@ -679,7 +671,7 @@ app.get("/api/chat/conversations", verifyToken, async (req, res) => {
 });
 app.get("/api/messages/:otherId", verifyToken, async (req, res) => { const msgs = await Message.find({ $or: [{ senderId: req.user.id, receiverId: req.params.otherId }, { senderId: req.params.otherId, receiverId: req.user.id }] }).sort({ timestamp: 1 }); res.json(msgs); });
 
-// ✅ SEND MESSAGE (Deep Linking Added)
+// ✅ SEND MESSAGE
 app.post("/api/messages", verifyToken, async (req, res) => { 
     try {
         await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: req.body.content }).save(); 
@@ -690,7 +682,6 @@ app.post("/api/messages", verifyToken, async (req, res) => {
         
         // 🔔 PUSH NOTIFICATION
         const sender = await User.findById(req.user.id);
-        // Message me postImage null rehta hai
         await sendPushNotification(req.body.receiverId, `${sender.name}: ${req.body.content}`, "message", sender, sender._id);
 
         res.json({ message: "Sent" });
