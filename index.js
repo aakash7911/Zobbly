@@ -399,72 +399,61 @@ app.post("/api/user/upload-photo", verifyToken, upload.single("photo"), async (r
 app.get("/api/search", verifyToken, async (req, res) => { const users = await User.find({ $or: [ { name: { $regex: req.query.q, $options: "i" } }, { username: { $regex: req.query.q, $options: "i" } } ], _id: { $ne: req.user.id } }).select("name photo email username"); res.json(users); });
 
 // --- ✅ BLOCK USER ROUTE (CRASH FIXED) ---
-// Yahan maine 'auth' ko 'verifyToken' se badal diya hai aur 'return' statements lagaye hain.
-// --- ✅ BLOCK/UNBLOCK USER ROUTE (FIXED LOGIC) ---
+// --- ✅ BLOCK/UNBLOCK USER ROUTE (CRASH PROOF - NO VALIDATION ERROR) ---
 app.put('/api/user/block/:id', verifyToken, async (req, res) => {
     try {
-        const userToBlockId = req.params.id; // Ye String hai
+        const userToBlockId = req.params.id;
         const myId = req.user.id;
 
-        // 1. Khud ko block nahi kar sakte
         if (userToBlockId === myId) {
             return res.status(400).json({ msg: "Cannot block yourself" });
         }
 
         const currentUser = await User.findById(myId);
-        const userToBlock = await User.findById(userToBlockId);
 
-        if (!userToBlock) {
-            return res.status(404).json({ msg: "User not found" });
+        // Check if user exists
+        if (!currentUser) {
+            return res.status(404).json({ msg: "Current user not found" });
         }
 
-        // Ensure array exists
-        if (!currentUser.blockedUsers) currentUser.blockedUsers = [];
-
-        // --- 🛠️ FIX: Sahi tareeke se check karo ki user blocked hai ya nahi ---
-        // Hum .toString() laga rahe hain taaki Object ID aur String ID sahi match ho jayein
-        const isAlreadyBlocked = currentUser.blockedUsers.some(
+        // --- 🛠️ FIX: Check logic ---
+        const isAlreadyBlocked = currentUser.blockedUsers && currentUser.blockedUsers.some(
             (id) => id.toString() === userToBlockId
         );
 
         if (isAlreadyBlocked) {
-            // --- UNBLOCK LOGIC ---
-            currentUser.blockedUsers = currentUser.blockedUsers.filter(
-                (id) => id.toString() !== userToBlockId
-            );
-            await currentUser.save();
-            // Yahan return lagana zaroori hai taaki server crash na ho
+            // --- UNBLOCK LOGIC (Use findByIdAndUpdate to avoid 'Name required' error) ---
+            await User.findByIdAndUpdate(myId, {
+                $pull: { blockedUsers: userToBlockId }
+            });
+            
             return res.json({ status: 'unblocked', msg: "User Unblocked" });
 
         } else {
             // --- BLOCK LOGIC ---
-            currentUser.blockedUsers.push(userToBlockId);
             
-            // Agar follow kar rahe the, to unfollow bhi kar do
-            // Check if following
-            const isFollowing = currentUser.following.some(id => id.toString() === userToBlockId);
-            
-            if(isFollowing) {
-                // Remove from my following
-                currentUser.following = currentUser.following.filter(id => id.toString() !== userToBlockId);
-                // Remove me from their followers
-                await User.findByIdAndUpdate(userToBlockId, { $pull: { followers: myId } });
-            }
+            // 1. Add to my blocked list AND remove from my following list (ek saath)
+            await User.findByIdAndUpdate(myId, {
+                $addToSet: { blockedUsers: userToBlockId }, // $addToSet ensures no duplicates
+                $pull: { following: userToBlockId }
+            });
 
-            await currentUser.save();
-            // Yahan return lagana zaroori hai
+            // 2. Remove me from their followers list (Silent update)
+            await User.findByIdAndUpdate(userToBlockId, {
+                $pull: { followers: myId }
+            });
+
             return res.json({ status: 'blocked', msg: "User Blocked" });
         }
 
     } catch (err) {
         console.error("Block API Error:", err);
-        // Crash protection: Sirf tab error bhejo agar abhi tak response nahi gaya
+        // Crash protection
         if (!res.headersSent) {
-            return res.status(500).json({ msg: "Server Error" });
+            return res.status(500).json({ msg: "Server Error", error: err.message });
         }
     }
 });
-
 app.post('/api/user/report/:id', verifyToken, async (req, res) => {
     try {
         const targetUser = await User.findById(req.params.id);
