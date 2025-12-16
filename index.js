@@ -400,9 +400,10 @@ app.get("/api/search", verifyToken, async (req, res) => { const users = await Us
 
 // --- ✅ BLOCK USER ROUTE (CRASH FIXED) ---
 // Yahan maine 'auth' ko 'verifyToken' se badal diya hai aur 'return' statements lagaye hain.
+// --- ✅ BLOCK/UNBLOCK USER ROUTE (FIXED LOGIC) ---
 app.put('/api/user/block/:id', verifyToken, async (req, res) => {
     try {
-        const userToBlockId = req.params.id;
+        const userToBlockId = req.params.id; // Ye String hai
         const myId = req.user.id;
 
         // 1. Khud ko block nahi kar sakte
@@ -417,34 +418,47 @@ app.put('/api/user/block/:id', verifyToken, async (req, res) => {
             return res.status(404).json({ msg: "User not found" });
         }
 
-        // Initialize blockedUsers array agar wo exist nahi karta
+        // Ensure array exists
         if (!currentUser.blockedUsers) currentUser.blockedUsers = [];
 
-        // 2. Check agar pehle se blocked hai
-        if (currentUser.blockedUsers.includes(userToBlockId)) {
-            // UNBLOCK
+        // --- 🛠️ FIX: Sahi tareeke se check karo ki user blocked hai ya nahi ---
+        // Hum .toString() laga rahe hain taaki Object ID aur String ID sahi match ho jayein
+        const isAlreadyBlocked = currentUser.blockedUsers.some(
+            (id) => id.toString() === userToBlockId
+        );
+
+        if (isAlreadyBlocked) {
+            // --- UNBLOCK LOGIC ---
             currentUser.blockedUsers = currentUser.blockedUsers.filter(
                 (id) => id.toString() !== userToBlockId
             );
             await currentUser.save();
+            // Yahan return lagana zaroori hai taaki server crash na ho
             return res.json({ status: 'unblocked', msg: "User Unblocked" });
+
         } else {
-            // BLOCK
+            // --- BLOCK LOGIC ---
             currentUser.blockedUsers.push(userToBlockId);
             
-            // Unfollow logic
-            if(currentUser.following.includes(userToBlockId)) {
+            // Agar follow kar rahe the, to unfollow bhi kar do
+            // Check if following
+            const isFollowing = currentUser.following.some(id => id.toString() === userToBlockId);
+            
+            if(isFollowing) {
+                // Remove from my following
                 currentUser.following = currentUser.following.filter(id => id.toString() !== userToBlockId);
-                // Reduce follower count from other user
+                // Remove me from their followers
                 await User.findByIdAndUpdate(userToBlockId, { $pull: { followers: myId } });
             }
 
             await currentUser.save();
+            // Yahan return lagana zaroori hai
             return res.json({ status: 'blocked', msg: "User Blocked" });
         }
 
     } catch (err) {
-        console.error("Block Error:", err);
+        console.error("Block API Error:", err);
+        // Crash protection: Sirf tab error bhejo agar abhi tak response nahi gaya
         if (!res.headersSent) {
             return res.status(500).json({ msg: "Server Error" });
         }
