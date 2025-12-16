@@ -404,19 +404,56 @@ app.delete("/api/user/experience/:expId", verifyToken, async (req, res) => { con
 app.post("/api/user/upload-photo", verifyToken, upload.single("photo"), async (req, res) => { if (!req.file) return res.status(400).json({ error: "No file" }); const url = `https://zobbly.onrender.com/uploads/${req.file.filename}`; await User.findByIdAndUpdate(req.user.id, { photo: url }); res.json({ photoUrl: url }); });
 app.get("/api/search", verifyToken, async (req, res) => { const users = await User.find({ $or: [ { name: { $regex: req.query.q, $options: "i" } }, { username: { $regex: req.query.q, $options: "i" } } ], _id: { $ne: req.user.id } }).select("name photo email username"); res.json(users); });
 
-app.put("/api/user/block/:id", verifyToken, async (req, res) => { 
-    try { 
-        const user = await User.findById(req.user.id); 
-        const targetId = new mongoose.Types.ObjectId(req.params.id); 
-        if (user.blockedUsers.includes(targetId)) { 
-            user.blockedUsers.pull(targetId); 
-            res.json({ message: "Unblocked", status: "unblocked" }); 
-        } else { 
-            user.blockedUsers.push(targetId); 
-            res.json({ message: "Blocked", status: "blocked" }); 
-        } 
-        await user.save(); 
-    } catch(e) { res.status(500).json({error:"Error"}); } 
+// --- BLOCK USER ROUTE (FIXED) ---
+// Isko apne server.js ya index.js me replace karo jahan purana block code tha
+
+app.put('/api/user/block/:id', auth, async (req, res) => {
+    try {
+        const userToBlockId = req.params.id;
+        const myId = req.user.id;
+
+        // 1. Khud ko block nahi kar sakte
+        if (userToBlockId === myId) {
+            return res.status(400).json({ msg: "Cannot block yourself" }); // RETURN ZAROORI HAI
+        }
+
+        const currentUser = await User.findById(myId);
+        const userToBlock = await User.findById(userToBlockId);
+
+        if (!userToBlock) {
+            return res.status(404).json({ msg: "User not found" }); // RETURN ZAROORI HAI
+        }
+
+        // 2. Check agar pehle se blocked hai
+        if (currentUser.blockedUsers.includes(userToBlockId)) {
+            // UNBLOCK LOGIC
+            currentUser.blockedUsers = currentUser.blockedUsers.filter(
+                (id) => id.toString() !== userToBlockId
+            );
+            await currentUser.save();
+            return res.json({ status: 'unblocked', msg: "User Unblocked" }); // Yahan RETURN lagaya taaki code yahi ruk jaye
+        } else {
+            // BLOCK LOGIC
+            currentUser.blockedUsers.push(userToBlockId);
+            
+            // Agar follow kar rahe the, to unfollow bhi kar do (Optional logic)
+            if(currentUser.following.includes(userToBlockId)) {
+                currentUser.following = currentUser.following.filter(id => id.toString() !== userToBlockId);
+                userToBlock.followers = userToBlock.followers.filter(id => id.toString() !== myId);
+                await userToBlock.save();
+            }
+
+            await currentUser.save();
+            return res.json({ status: 'blocked', msg: "User Blocked" }); // RETURN ZAROORI HAI
+        }
+
+    } catch (err) {
+        console.error("Block Error:", err);
+        // Crash protection: Agar header pehle hi bheja ja chuka hai to dobara mat bhejo
+        if (!res.headersSent) {
+            return res.status(500).json({ msg: "Server Error" });
+        }
+    }
 });
 
 app.post('/api/user/report/:id', verifyToken, async (req, res) => {
@@ -667,5 +704,20 @@ app.delete("/api/messages/clear/:otherId", verifyToken, async (req, res) => { aw
 // --- JOBS PROXY ---
 app.get("/api/jobs/mantiks", async (req, res) => { try { const r = await axios.get('https://jsearch.p.rapidapi.com/search', { params: { query: `${req.query.what} in India`, page: '1', num_pages: '1' }, headers: { 'X-RapidAPI-Key': process.env.RAPID_API_KEY, 'X-RapidAPI-Host': 'jsearch.p.rapidapi.com' } }); res.json({ source: "JSearch", data: r.data.data }); } catch (err) { res.json({ source: "System", data: [], error: "Search failed" }); } });
 app.get("/api/jobs/google", async (req, res) => { try { const r = await axios.get(`https://serpapi.com/search.json?engine=google_jobs&q=${req.query.q}&location=${req.query.location}&api_key=${process.env.SERP_API_KEY}`); res.json({ source: "Google", data: r.data.jobs_results }); } catch (err) { res.status(500).json({ error: "Error" }); } });
+app.get("/api/jobs/adzuna", async (req, res) => {
+    try { const { what, where } = req.query; const url = `https://api.adzuna.com/v1/api/jobs/in/search/1?app_id=${process.env.ADZUNA_APP_ID}&app_key=${process.env.ADZUNA_APP_KEY}&results_per_page=20&what=${what}&where=${where}`; const response = await axios.get(url); res.json({ source: "Adzuna", data: response.data.results }); } catch (err) { res.status(500).json({ error: "Adzuna Error" }); }
+});
+app.get("/api/jobs/jsearch", async (req, res) => {
+    try { const { query } = req.query; const options = { method: 'GET', url: 'https://jsearch.p.rapidapi.com/search', params: { query: query, page: '1', num_pages: '1' }, headers: { 'X-RapidAPI-Key': process.env.RAPID_API_KEY, 'X-RapidAPI-Host': 'jsearch.p.rapidapi.com' } }; const response = await axios.request(options); res.json({ source: "JSearch", data: response.data.data }); } catch (err) { res.status(500).json({ error: "JSearch Error" }); }
+});
+app.get("/api/jobs/mantiks/company", async (req, res) => {
+    const { name } = req.query;
+    try {
+        const options = { method: 'GET', url: 'https://jsearch.p.rapidapi.com/search', params: { query: `${name} jobs in India`, page: '1', num_pages: '1' }, headers: { 'X-RapidAPI-Key': process.env.RAPID_API_KEY, 'X-RapidAPI-Host': 'jsearch.p.rapidapi.com' } };
+        const response = await axios.request(options);
+        const mappedData = response.data.data.map(job => ({ job_title: job.job_title, company_name: job.employer_name, job_location: job.job_city || job.job_country, job_apply_link: job.job_apply_link, job_description: job.job_description }));
+        res.json({ source: "JSearch (Company Proxy)", data: mappedData });
+    } catch (err) { res.json({ source: "System", data: [], error: "No data found" }); }
+});
 
 app.listen(PORT, () => console.log(`🚀 Zobbly Server Running on Port ${PORT}`));
