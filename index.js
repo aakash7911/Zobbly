@@ -400,55 +400,73 @@ app.get("/api/search", verifyToken, async (req, res) => { const users = await Us
 
 // --- ✅ BLOCK USER ROUTE (CRASH FIXED) ---
 // --- ✅ BLOCK/UNBLOCK USER ROUTE (CRASH PROOF - NO VALIDATION ERROR) ---
+// --- ✅ BLOCK/UNBLOCK USER ROUTE (FINAL FIX - WITH LOGS) ---
 app.put('/api/user/block/:id', verifyToken, async (req, res) => {
     try {
         const userToBlockId = req.params.id;
         const myId = req.user.id;
 
+        console.log(`👉 Request: User ${myId} wants to Block/Unblock ${userToBlockId}`);
+
         if (userToBlockId === myId) {
             return res.status(400).json({ msg: "Cannot block yourself" });
         }
 
-        const currentUser = await User.findById(myId);
+        // 1. Check karo ki Current User hai ya nahi (sirf read karo, save mat karna)
+        const currentUser = await User.findById(myId).lean(); // .lean() makes it faster and avoids validation
 
-        // Check if user exists
         if (!currentUser) {
-            return res.status(404).json({ msg: "Current user not found" });
+            console.log("❌ Current User Not Found in DB");
+            return res.status(404).json({ msg: "You not found" });
         }
 
-        // --- 🛠️ FIX: Check logic ---
-        const isAlreadyBlocked = currentUser.blockedUsers && currentUser.blockedUsers.some(
-            (id) => id.toString() === userToBlockId
-        );
+        // 2. Check karo ki Blocked List exist karti hai ya nahi
+        const blockedList = currentUser.blockedUsers || [];
+        
+        // 3. Check Status: Kya ye ID pehle se list mein hai?
+        // Hum donon ko String mein convert karke check karenge taaki galti na ho
+        const isAlreadyBlocked = blockedList.some(id => id.toString() === userToBlockId);
+
+        console.log(`❓ Is Already Blocked? ${isAlreadyBlocked}`);
 
         if (isAlreadyBlocked) {
-            // --- UNBLOCK LOGIC (Use findByIdAndUpdate to avoid 'Name required' error) ---
+            // ==========================
+            //      UNBLOCK LOGIC
+            // ==========================
+            console.log("🔓 Action: Unblocking...");
+            
             await User.findByIdAndUpdate(myId, {
                 $pull: { blockedUsers: userToBlockId }
             });
-            
+
+            console.log("✅ Unblocked Successfully");
             return res.json({ status: 'unblocked', msg: "User Unblocked" });
 
         } else {
-            // --- BLOCK LOGIC ---
-            
-            // 1. Add to my blocked list AND remove from my following list (ek saath)
+            // ==========================
+            //       BLOCK LOGIC
+            // ==========================
+            console.log("🚫 Action: Blocking...");
+
+            // 1. Block list mein daalo (aur duplicate hone se roko)
+            // 2. Following list se hatao
             await User.findByIdAndUpdate(myId, {
-                $addToSet: { blockedUsers: userToBlockId }, // $addToSet ensures no duplicates
+                $addToSet: { blockedUsers: userToBlockId },
                 $pull: { following: userToBlockId }
             });
 
-            // 2. Remove me from their followers list (Silent update)
+            // 3. Samne wale ke Followers mein se mujhe hatao (Silent operation)
             await User.findByIdAndUpdate(userToBlockId, {
                 $pull: { followers: myId }
             });
 
+            console.log("✅ Blocked Successfully");
             return res.json({ status: 'blocked', msg: "User Blocked" });
         }
 
     } catch (err) {
-        console.error("Block API Error:", err);
-        // Crash protection
+        console.error("💥 BLOCK API CRASHED:", err.message);
+        // Sirf tab error bhejo agar abhi tak response nahi bheja gaya
         if (!res.headersSent) {
             return res.status(500).json({ msg: "Server Error", error: err.message });
         }
