@@ -12,66 +12,6 @@ try {
     console.log("⚠️ Firebase Key missing! Notification nahi jayega.");
 }
 
-// --- 🛠️ URL HELPER (Images ko fix karne ke liye) ---
-const formatUrl = (url) => {
-    if (!url || url === "") return "";
-    if (url.startsWith("http")) return url; 
-    return `https://zobbly.onrender.com${url.startsWith('/') ? '' : '/'}${url}`; 
-};
-
-// --- 🔥 SMART PUSH NOTIFICATION HELPER ---
-const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
-  try {
-    const receiver = await User.findById(receiverId);
-    
-    // Sender Details
-    const senderName = senderData.name || "Zobbly User";
-    
-    // 1. Sender Photo (Chota Icon)
-    const senderPhotoUrl = formatUrl(senderData.photo);
-    
-    // 2. Main Image (Notification me badi dikhegi)
-    const bigPictureUrl = postImage ? formatUrl(postImage) : senderPhotoUrl;
-
-    let title = "Zobbly";
-    if (type === 'follow') title = "New Follower";
-    if (type === 'like') title = "New Like";
-    if (type === 'comment') title = "New Comment";
-    if (type === 'message') title = senderName; 
-    if (type === 'post') title = `New Post from ${senderName}`;
-
-    const finalRelatedId = relatedId ? relatedId.toString() : "";
-
-    if (receiver && receiver.fcmToken) {
-      await admin.messaging().send({
-        token: receiver.fcmToken,
-        notification: {
-          title: title,
-          body: bodyText,
-          image: bigPictureUrl,
-        },
-        android: {
-            notification: {
-                imageUrl: bigPictureUrl,
-                icon: 'stock_ticker_update', 
-                color: '#7e22ce' 
-            }
-        },
-        data: {
-          type: type, 
-          relatedId: finalRelatedId, 
-          senderName: senderName,
-          senderPhoto: senderPhotoUrl, 
-          click_action: "FLUTTER_NOTIFICATION_CLICK"
-        }
-      });
-      console.log(`✅ Notification Sent to ${receiver.name} | Type: ${type}`);
-    }
-  } catch (error) {
-    console.log("❌ Notification Error:", error.message);
-  }
-};
-
 require("dotenv").config();
 const express = require("express");
 const mongoose = require("mongoose");
@@ -83,18 +23,37 @@ const axios = require("axios");
 const path = require("path");
 const fs = require("fs");
 
+// --- CLOUDINARY SETUP (New) ---
+const cloudinary = require('cloudinary').v2;
+const { CloudinaryStorage } = require('multer-storage-cloudinary');
+
 const app = express();
 const PORT = process.env.PORT || 5000;
 
 // Base Route
 app.get('/', (req, res) => {
-  res.send("Hello! Server is Running (Zobbly Ultimate v3)");
+  res.send("Hello! Server is Running (Zobbly Ultimate v4 with Admin Protection)");
 });
 
-// 📁 Create Uploads Folder
-if (!fs.existsSync("./uploads")) {
-    fs.mkdirSync("./uploads");
-}
+// ------------------- CLOUDINARY CONFIGURATION -------------------
+// Render ke Environment Variables se ye connect hoga
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET
+});
+
+// Cloudinary Storage Engine
+const storage = new CloudinaryStorage({
+  cloudinary: cloudinary,
+  params: {
+    folder: 'zobbly_uploads', // Cloudinary par is naam ka folder banega
+    allowed_formats: ['jpg', 'png', 'jpeg', 'mp4', 'pdf'],
+    resource_type: 'auto' // Images aur Videos dono ke liye
+  },
+});
+
+const upload = multer({ storage }); // Ab files Cloudinary par jayengi
 
 // ------------------- MIDDLEWARE -------------------
 app.use(express.json());
@@ -103,12 +62,21 @@ app.use(cors({
     methods: ["GET", "POST", "PUT", "DELETE"],
     allowedHeaders: ["Content-Type", "x-auth-token"]
 }));
-app.use("/uploads", express.static("uploads"));
 
 // ------------------- DATABASE CONNECT -------------------
 mongoose.connect(process.env.MONGO_URI)
   .then(() => console.log("✅ MongoDB Connected Successfully"))
   .catch((err) => console.log("❌ MongoDB Connection Error:", err));
+
+
+// --- 🛠️ URL HELPER (Updated for Cloudinary) ---
+const formatUrl = (url) => {
+    if (!url || url === "") return "";
+    // Agar Cloudinary ka link hai (http se shuru hota hai), to waisa hi rehne do
+    if (url.startsWith("http")) return url; 
+    // Fallback for old images (though render deletes them)
+    return `https://zobbly.onrender.com${url.startsWith('/') ? '' : '/'}${url}`; 
+};
 
 // ======================= SCHEMAS =======================
 
@@ -179,14 +147,62 @@ const messageSchema = new mongoose.Schema({
 });
 const Message = mongoose.model("Message", messageSchema);
 
-// ------------------- MULTER -------------------
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, "uploads/"),
-  filename: (req, file, cb) => cb(null, Date.now() + path.extname(file.originalname))
-});
-const upload = multer({ storage });
 
-// ✅ FIX: Middleware ka naam verifyToken hai
+// --- 🔥 SMART PUSH NOTIFICATION HELPER ---
+const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
+  try {
+    const receiver = await User.findById(receiverId);
+    
+    // Sender Details
+    const senderName = senderData.name || "Zobbly User";
+    
+    // 1. Sender Photo (Chota Icon)
+    const senderPhotoUrl = formatUrl(senderData.photo);
+    
+    // 2. Main Image (Notification me badi dikhegi)
+    const bigPictureUrl = postImage ? formatUrl(postImage) : senderPhotoUrl;
+
+    let title = "Zobbly";
+    if (type === 'follow') title = "New Follower";
+    if (type === 'like') title = "New Like";
+    if (type === 'comment') title = "New Comment";
+    if (type === 'message') title = senderName; 
+    if (type === 'post') title = `New Post from ${senderName}`;
+
+    const finalRelatedId = relatedId ? relatedId.toString() : "";
+
+    if (receiver && receiver.fcmToken) {
+      await admin.messaging().send({
+        token: receiver.fcmToken,
+        notification: {
+          title: title,
+          body: bodyText,
+          image: bigPictureUrl,
+        },
+        android: {
+            notification: {
+                imageUrl: bigPictureUrl,
+                icon: 'stock_ticker_update', 
+                color: '#7e22ce' 
+            }
+        },
+        data: {
+          type: type, 
+          relatedId: finalRelatedId, 
+          senderName: senderName,
+          senderPhoto: senderPhotoUrl, 
+          click_action: "FLUTTER_NOTIFICATION_CLICK"
+        }
+      });
+      console.log(`✅ Notification Sent to ${receiver.name} | Type: ${type}`);
+    }
+  } catch (error) {
+    console.log("❌ Notification Error:", error.message);
+  }
+};
+
+
+// ✅ Middleware
 const verifyToken = (req, res, next) => {
   const token = req.header("x-auth-token");
   if (!token) return res.status(401).json({ error: "Access Denied" });
@@ -388,6 +404,24 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
     }
 });
 
+// --- ✅ NEW ADDED: Get Followers List ---
+app.get("/api/user/followers/:id", verifyToken, async (req, res) => {
+    try {
+        const user = await User.findById(req.params.id).populate("followers", "name username photo headline");
+        if (!user) return res.status(404).json({ error: "User not found" });
+        res.json(user.followers);
+    } catch (e) { res.status(500).json({ error: "Error" }); }
+});
+
+// --- ✅ NEW ADDED: Get Following List ---
+app.get("/api/user/following/:id", verifyToken, async (req, res) => {
+    try {
+        const user = await User.findById(req.params.id).populate("following", "name username photo headline");
+        if (!user) return res.status(404).json({ error: "User not found" });
+        res.json(user.following);
+    } catch (e) { res.status(500).json({ error: "Error" }); }
+});
+
 // User Actions
 app.put("/api/user/update", verifyToken, async (req, res) => { try { await User.findByIdAndUpdate(req.user.id, { name: req.body.name, headline: req.body.headline }); res.json({ message: "Updated" }); } catch(e) { res.status(500).json({error:"Error"}); } });
 app.delete("/api/user/delete", verifyToken, async (req, res) => { try { await User.findByIdAndDelete(req.user.id); await Post.deleteMany({ userId: req.user.id }); await Message.deleteMany({ $or: [{ senderId: req.user.id }, { receiverId: req.user.id }] }); res.json({ message: "Deleted" }); } catch(e) { res.status(500).json({error:"Error"}); } });
@@ -395,12 +429,18 @@ app.get("/api/user/backup", verifyToken, async (req, res) => { try { const user 
 app.post("/api/user/add-experience", verifyToken, async (req, res) => { await User.findByIdAndUpdate(req.body.userId, { $push: { experience: req.body.experienceData } }); res.json({ message: "Added" }); });
 app.put("/api/user/experience/:expId", verifyToken, async (req, res) => { const user = await User.findById(req.user.id); const exp = user.experience.id(req.params.expId); if(exp){ exp.company = req.body.company; exp.role = req.body.role; exp.year = req.body.year; await user.save(); res.json({ message: "Updated" }); } });
 app.delete("/api/user/experience/:expId", verifyToken, async (req, res) => { const user = await User.findById(req.user.id); user.experience.pull(req.params.expId); await user.save(); res.json({ message: "Deleted" }); });
-app.post("/api/user/upload-photo", verifyToken, upload.single("photo"), async (req, res) => { if (!req.file) return res.status(400).json({ error: "No file" }); const url = `https://zobbly.onrender.com/uploads/${req.file.filename}`; await User.findByIdAndUpdate(req.user.id, { photo: url }); res.json({ photoUrl: url }); });
+
+// ✅ PROFILE PHOTO UPLOAD
+app.post("/api/user/upload-photo", verifyToken, upload.single("photo"), async (req, res) => { 
+    if (!req.file) return res.status(400).json({ error: "No file" }); 
+    const url = req.file.path; 
+    await User.findByIdAndUpdate(req.user.id, { photo: url }); 
+    res.json({ photoUrl: url }); 
+});
+
 app.get("/api/search", verifyToken, async (req, res) => { const users = await User.find({ $or: [ { name: { $regex: req.query.q, $options: "i" } }, { username: { $regex: req.query.q, $options: "i" } } ], _id: { $ne: req.user.id } }).select("name photo email username"); res.json(users); });
 
-// --- ✅ BLOCK USER ROUTE (CRASH FIXED) ---
-// --- ✅ BLOCK/UNBLOCK USER ROUTE (CRASH PROOF - NO VALIDATION ERROR) ---
-// --- ✅ BLOCK/UNBLOCK USER ROUTE (FINAL FIX - WITH LOGS) ---
+// --- ✅ BLOCK/UNBLOCK USER ROUTE (UPDATED with Admin Protection) ---
 app.put('/api/user/block/:id', verifyToken, async (req, res) => {
     try {
         const userToBlockId = req.params.id;
@@ -412,27 +452,26 @@ app.put('/api/user/block/:id', verifyToken, async (req, res) => {
             return res.status(400).json({ msg: "Cannot block yourself" });
         }
 
-        // 1. Check karo ki Current User hai ya nahi (sirf read karo, save mat karna)
-        const currentUser = await User.findById(myId).lean(); // .lean() makes it faster and avoids validation
+        // ✅ NEW: Check if target is Admin (zobbly.com)
+        const userToBlock = await User.findById(userToBlockId).select("username");
+        if (userToBlock && userToBlock.username === "zobbly.com") {
+             return res.status(400).json({ msg: "You cannot block the Administrator." });
+        }
+
+        const currentUser = await User.findById(myId).lean(); 
 
         if (!currentUser) {
             console.log("❌ Current User Not Found in DB");
             return res.status(404).json({ msg: "You not found" });
         }
 
-        // 2. Check karo ki Blocked List exist karti hai ya nahi
         const blockedList = currentUser.blockedUsers || [];
-        
-        // 3. Check Status: Kya ye ID pehle se list mein hai?
-        // Hum donon ko String mein convert karke check karenge taaki galti na ho
         const isAlreadyBlocked = blockedList.some(id => id.toString() === userToBlockId);
 
         console.log(`❓ Is Already Blocked? ${isAlreadyBlocked}`);
 
         if (isAlreadyBlocked) {
-            // ==========================
-            //      UNBLOCK LOGIC
-            // ==========================
+            // UNBLOCK LOGIC
             console.log("🔓 Action: Unblocking...");
             
             await User.findByIdAndUpdate(myId, {
@@ -443,19 +482,14 @@ app.put('/api/user/block/:id', verifyToken, async (req, res) => {
             return res.json({ status: 'unblocked', msg: "User Unblocked" });
 
         } else {
-            // ==========================
-            //       BLOCK LOGIC
-            // ==========================
+            // BLOCK LOGIC
             console.log("🚫 Action: Blocking...");
 
-            // 1. Block list mein daalo (aur duplicate hone se roko)
-            // 2. Following list se hatao
             await User.findByIdAndUpdate(myId, {
                 $addToSet: { blockedUsers: userToBlockId },
                 $pull: { following: userToBlockId }
             });
 
-            // 3. Samne wale ke Followers mein se mujhe hatao (Silent operation)
             await User.findByIdAndUpdate(userToBlockId, {
                 $pull: { followers: myId }
             });
@@ -466,16 +500,23 @@ app.put('/api/user/block/:id', verifyToken, async (req, res) => {
 
     } catch (err) {
         console.error("💥 BLOCK API CRASHED:", err.message);
-        // Sirf tab error bhejo agar abhi tak response nahi bheja gaya
         if (!res.headersSent) {
             return res.status(500).json({ msg: "Server Error", error: err.message });
         }
     }
 });
+
+// --- ✅ REPORT ROUTE (UPDATED with Admin Protection) ---
 app.post('/api/user/report/:id', verifyToken, async (req, res) => {
     try {
         const targetUser = await User.findById(req.params.id);
         if (!targetUser) return res.status(404).json({ error: "User not found" });
+        
+        // ✅ NEW: Prevent Reporting Admin
+        if (targetUser.username === "zobbly.com") {
+             return res.status(403).json({ error: "Admin cannot be reported" });
+        }
+
         targetUser.reportCount += 1;
         await targetUser.save();
         if (targetUser.reportCount >= 50) {
@@ -493,9 +534,16 @@ app.post('/api/posts/report/:id', verifyToken, async (req, res) => {
         const post = await Post.findById(req.params.id);
         if (!post) return res.status(404).json({ error: "Post not found" });
         if (post.reportedBy.includes(req.user.id)) return res.status(400).json({ error: "Already reported" });
+        
+        // Optional: Admin ki Post bhi report nahi honi chahiye
+        const postOwner = await User.findById(post.userId);
+        if (postOwner && postOwner.username === "zobbly.com") {
+            return res.status(403).json({ error: "Admin content cannot be reported" });
+        }
+
         post.reportedBy.push(req.user.id);
         await post.save();
-        const postOwner = await User.findById(post.userId);
+        
         if (postOwner) {
             postOwner.reportCount += 1;
             await postOwner.save();
@@ -511,9 +559,10 @@ app.post('/api/posts/report/:id', verifyToken, async (req, res) => {
 
 // --- FEED & POSTS ---
 
+// ✅ POST CREATION (Cloudinary Enabled)
 app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (req, res) => {
     try {
-        const img = req.file ? `https://zobbly.onrender.com/uploads/${req.file.filename}` : "";
+        const img = req.file ? req.file.path : "";
         const newPost = new Post({ userId: req.user.id, content: req.body.content, image: img }); 
         await newPost.save();
         
@@ -589,7 +638,6 @@ app.get("/api/posts", verifyToken, async (req, res) => {
         if(!currentUser) return res.status(404).json({error: "User not found"});
         const myCountry = currentUser.country || "India"; 
         
-        // Ensure blockedList is always an array
         const blockedList = currentUser.blockedUsers || [];
         
         let posts = await Post.find({ userId: { $nin: blockedList } })
@@ -709,7 +757,15 @@ app.post("/api/messages", verifyToken, async (req, res) => {
     } catch(e) { res.status(500).json({error: "Error"}); }
 });
 
-app.post("/api/messages/upload", verifyToken, upload.single("chatFile"), async (req, res) => { if (!req.file) return res.status(400).json({ error: "No file" }); const url = `https://zobbly.onrender.com/uploads/${req.file.filename}`; const type = req.file.mimetype.startsWith("video") ? "video" : "image"; await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: url }).save(); res.json({ message: "File Sent" }); });
+// ✅ MESSAGE FILE UPLOAD
+app.post("/api/messages/upload", verifyToken, upload.single("chatFile"), async (req, res) => { 
+    if (!req.file) return res.status(400).json({ error: "No file" }); 
+    const url = req.file.path; 
+    const type = req.file.mimetype.startsWith("video") ? "video" : "image"; 
+    await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: url }).save(); 
+    res.json({ message: "File Sent" }); 
+});
+
 app.delete("/api/messages/:id", verifyToken, async (req, res) => { await Message.findByIdAndDelete(req.params.id); res.json({ message: "Deleted" }); });
 app.delete("/api/messages/clear/:otherId", verifyToken, async (req, res) => { await Message.deleteMany({ $or: [{ senderId: req.user.id, receiverId: req.params.otherId }, { senderId: req.params.otherId, receiverId: req.user.id }] }); res.json({ message: "Cleared" }); });
 
