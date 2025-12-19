@@ -78,9 +78,27 @@ const formatUrl = (url) => {
     return `https://zobbly.onrender.com${url.startsWith('/') ? '' : '/'}${url}`; 
 };
 
+// ======================= 🟢 NEW: REAL-TIME ACTIVITY TRACKER =======================
+// Ye middleware har request par user ka lastActive time update karega
+app.use(async (req, res, next) => {
+    const token = req.header("x-auth-token");
+    if (token) {
+        try {
+            // Verify token to get user ID
+            const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            // Update lastActive time in background (await nahi lagaya taki fast rahe)
+            User.findByIdAndUpdate(decoded.id, { lastActive: new Date() }).exec();
+        } catch (e) {
+            // Token expire ho gaya to ignore karein
+        }
+    }
+    next();
+});
+// ==============================================================================
+
 // ======================= SCHEMAS =======================
 
-// 1. User Schema
+// 1. User Schema (Updated with lastActive)
 const userSchema = new mongoose.Schema({
   name: { type: String, required: true },
   username: { type: String, unique: true, trim: true, lowercase: true }, 
@@ -100,7 +118,10 @@ const userSchema = new mongoose.Schema({
   blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }], 
   
   followers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
-  following: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }]
+  following: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+  
+  // ✅ NEW FIELD: Last Active Time
+  lastActive: { type: Date, default: Date.now }
 }, { timestamps: true });
 
 const User = mongoose.model("User", userSchema);
@@ -136,15 +157,17 @@ const postSchema = new mongoose.Schema({
 
 const Post = mongoose.model("Post", postSchema);
 
-// 4. Message Schema
+// 4. Message Schema (Timestamps enabled)
 const messageSchema = new mongoose.Schema({
     senderId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     receiverId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     content: { type: String }, 
     type: { type: String, default: "text" }, 
     fileUrl: { type: String }, 
+    // timestamp field pehle se hai, isse frontend date/time dikhayega
     timestamp: { type: Date, default: Date.now }
-});
+}, { timestamps: true }); // timestamps: true ensures createdAt is also handled
+
 const Message = mongoose.model("Message", messageSchema);
 
 
@@ -352,6 +375,7 @@ app.get("/api/user/profile/:id", async (req, res) => {
             .populate("comments.userId", "name photo username")
             .sort({ createdAt: -1 });
         if (!user) return res.status(404).json({ error: "User not found" });
+        // user object now includes lastActive
         res.json({ user, posts });
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
