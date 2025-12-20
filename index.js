@@ -448,7 +448,55 @@ app.get("/api/user/following/:id", verifyToken, async (req, res) => {
 
 // User Actions
 app.put("/api/user/update", verifyToken, async (req, res) => { try { await User.findByIdAndUpdate(req.user.id, { name: req.body.name, headline: req.body.headline }); res.json({ message: "Updated" }); } catch(e) { res.status(500).json({error:"Error"}); } });
-app.delete("/api/user/delete", verifyToken, async (req, res) => { try { await User.findByIdAndDelete(req.user.id); await Post.deleteMany({ userId: req.user.id }); await Message.deleteMany({ $or: [{ senderId: req.user.id }, { receiverId: req.user.id }] }); res.json({ message: "Deleted" }); } catch(e) { res.status(500).json({error:"Error"}); } });
+
+// --- 🔥 UPDATED DELETE ACCOUNT ROUTE (CLEANS UP ALL DATA) ---
+app.delete("/api/user/delete", verifyToken, async (req, res) => {
+    try {
+        const userId = req.user.id;
+
+        // 1. Delete all posts by this user
+        await Post.deleteMany({ userId: userId });
+
+        // 2. Remove user's likes from ALL posts (using $pull)
+        await Post.updateMany(
+            { likes: userId }, 
+            { $pull: { likes: userId } }
+        );
+
+        // 3. Remove user's comments from ALL posts
+        await Post.updateMany(
+            {},
+            { $pull: { comments: { userId: userId } } }
+        );
+
+        // 4. Remove user from others' followers, following, and blocked lists
+        await User.updateMany(
+            {},
+            { 
+                $pull: { 
+                    followers: userId, 
+                    following: userId,
+                    blockedUsers: userId
+                } 
+            }
+        );
+
+        // 5. Delete Messages (Sent or Received)
+        await Message.deleteMany({ $or: [{ senderId: userId }, { receiverId: userId }] });
+
+        // 6. Delete Notifications
+        await Notification.deleteMany({ $or: [{ recipient: userId }, { sender: userId }] });
+
+        // 7. Finally Delete User Account
+        await User.findByIdAndDelete(userId);
+
+        res.json({ message: "Account and all associated data deleted successfully" });
+    } catch(e) {
+        console.error(e);
+        res.status(500).json({error:"Server Error"});
+    }
+});
+
 app.get("/api/user/backup", verifyToken, async (req, res) => { try { const user = await User.findById(req.user.id); const posts = await Post.find({ userId: req.user.id }); const messages = await Message.find({ $or: [{ senderId: req.user.id }, { receiverId: req.user.id }] }); res.json({ user, posts, messages }); } catch(e) { res.status(500).json({error:"Error"}); } });
 app.post("/api/user/add-experience", verifyToken, async (req, res) => { await User.findByIdAndUpdate(req.body.userId, { $push: { experience: req.body.experienceData } }); res.json({ message: "Added" }); });
 app.put("/api/user/experience/:expId", verifyToken, async (req, res) => { const user = await User.findById(req.user.id); const exp = user.experience.id(req.params.expId); if(exp){ exp.company = req.body.company; exp.role = req.body.role; exp.year = req.body.year; await user.save(); res.json({ message: "Updated" }); } });
