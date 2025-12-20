@@ -330,7 +330,7 @@ app.post("/api/send-otp", async (req, res) => {
         </div>`;
 
       await axios.post("https://api.brevo.com/v3/smtp/email", {
-        sender: { name: "Zobbly App", email: process.env.SENDER_EMAIL },
+        sender: { name: "Zobbly", email: process.env.SENDER_EMAIL },
         to: [{ email: email }],
         subject: subject,
         htmlContent: emailHtml
