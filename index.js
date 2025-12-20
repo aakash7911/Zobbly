@@ -859,5 +859,81 @@ app.get("/api/jobs/mantiks/company", async (req, res) => {
         res.json({ source: "JSearch (Company Proxy)", data: mappedData });
     } catch (err) { res.json({ source: "System", data: [], error: "No data found" }); }
 });
+// ======================================================
+// 🧹 CLEANUP ROUTE: Old Deleted Users ka Data Saaf Karein
+// ======================================================
+app.get("/api/admin/cleanup-database", async (req, res) => {
+    try {
+        console.log("🧹 Cleanup Started...");
 
+        // 1. abhi jitne users zinda hain (Active Users) unki list nikalo
+        const allUsers = await User.find({}, "_id");
+        const validUserIds = allUsers.map(user => user._id);
+
+        console.log(`ℹ️ Valid Users Found: ${validUserIds.length}`);
+
+        // 2. Aise Posts delete karo jinke Malik (User) ab exist nahi karte
+        const deletedPosts = await Post.deleteMany({ userId: { $nin: validUserIds } });
+        console.log(`🗑️ Orphan Posts Deleted: ${deletedPosts.deletedCount}`);
+
+        // 3. Likes saaf karo (Jo user exist nahi karte unke like hatao)
+        const updatedLikes = await Post.updateMany(
+            {},
+            { $pull: { likes: { $nin: validUserIds } } }
+        );
+        console.log(`❤️ Invalid Likes Removed`);
+
+        // 4. Comments saaf karo
+        const updatedComments = await Post.updateMany(
+            {},
+            { $pull: { comments: { userId: { $nin: validUserIds } } } }
+        );
+        console.log(`💬 Invalid Comments Removed`);
+
+        // 5. Followers/Following/Blocked Lists saaf karo
+        const updatedUsers = await User.updateMany(
+            {},
+            { 
+                $pull: { 
+                    followers: { $nin: validUserIds }, 
+                    following: { $nin: validUserIds },
+                    blockedUsers: { $nin: validUserIds }
+                } 
+            }
+        );
+        console.log(`👥 Invalid Followers/Following Removed`);
+
+        // 6. Messages delete karo (Jaha Sender ya Receiver gayab ho)
+        const deletedMessages = await Message.deleteMany({
+            $or: [
+                { senderId: { $nin: validUserIds } },
+                { receiverId: { $nin: validUserIds } }
+            ]
+        });
+        console.log(`✉️ Orphan Messages Deleted: ${deletedMessages.deletedCount}`);
+
+        // 7. Notifications delete karo
+        const deletedNotifs = await Notification.deleteMany({
+            $or: [
+                { recipient: { $nin: validUserIds } },
+                { sender: { $nin: validUserIds } }
+            ]
+        });
+        console.log(`🔔 Orphan Notifications Deleted: ${deletedNotifs.deletedCount}`);
+
+        res.json({
+            message: "✅ Database Cleanup Complete!",
+            details: {
+                deletedPosts: deletedPosts.deletedCount,
+                deletedMessages: deletedMessages.deletedCount,
+                deletedNotifications: deletedNotifs.deletedCount,
+                info: "Likes, Comments, and Follows from deleted users have been removed."
+            }
+        });
+
+    } catch (e) {
+        console.error(e);
+        res.status(500).json({ error: "Cleanup Failed", details: e.message });
+    }
+});
 app.listen(PORT, () => console.log(`🚀 Zobbly Server Running on Port ${PORT}`));
