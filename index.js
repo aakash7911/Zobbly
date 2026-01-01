@@ -32,7 +32,7 @@ const PORT = process.env.PORT || 5000;
 
 // Base Route
 app.get('/', (req, res) => {
-  res.send("Hello! Server is Running (Zobbly Ultimate v4 with Admin Protection)");
+  res.send("Hello! Server is Running (Zobbly Ultimate v4 with OTP Security)");
 });
 
 // ------------------- CLOUDINARY CONFIGURATION -------------------
@@ -125,6 +125,15 @@ const userSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 const User = mongoose.model("User", userSchema);
+
+// ✅ NEW OTP SCHEMA (For verifying email BEFORE account creation)
+// Ye schema temporary OTP store karega jo 10 minute baad delete ho jayega
+const otpSchema = new mongoose.Schema({
+    email: { type: String, required: true },
+    otp: { type: String, required: true },
+    createdAt: { type: Date, default: Date.now, expires: 600 } // 600 seconds = 10 mins
+});
+const Otp = mongoose.model("Otp", otpSchema);
 
 // 2. Notification Schema
 const notificationSchema = new mongoose.Schema({
@@ -249,9 +258,24 @@ app.put("/api/user/fcm-token", verifyToken, async (req, res) => {
     } catch (err) { res.status(500).json({ error: "Error updating token" }); }
 });
 
+// ✅ REGISTER ROUTE (UPDATED with OTP Verification)
 app.post("/api/register", async (req, res) => {
   try { 
-      const { name, email, password, username, country, language } = req.body; 
+      // User se OTP bhi lenge
+      const { name, email, password, username, country, language, otp } = req.body; 
+
+      // 1. Check if OTP is provided
+      if (!otp) {
+          return res.status(400).json({ error: "OTP is required. Please verify email first." });
+      }
+
+      // 2. Verify OTP from Temporary Database (Otp Schema)
+      const validOtp = await Otp.findOne({ email });
+      if (!validOtp || validOtp.otp !== otp) {
+          return res.status(400).json({ error: "Invalid or Expired OTP" });
+      }
+
+      // 3. Normal Registration Logic
       const finalUsername = username || email.split('@')[0] + Math.floor(Math.random() * 1000);
       if(await User.findOne({ $or: [{ email }, { username: finalUsername }] })) 
           return res.status(400).json({ error: "Email or Username Exists" }); 
@@ -263,8 +287,15 @@ app.post("/api/register", async (req, res) => {
           country: country || "India", 
           language: language || "en" 
       }).save(); 
-      res.json({ message: "Registered" }); 
-  } catch (err) { res.status(500).json({ error: "Server Error" }); }
+
+      // 4. Delete OTP after successful registration
+      await Otp.deleteOne({ email });
+
+      res.json({ message: "Registered Successfully" }); 
+  } catch (err) { 
+      console.error(err);
+      res.status(500).json({ error: "Server Error" }); 
+  }
 });
 
 app.post("/api/login", async (req, res) => {
@@ -289,32 +320,50 @@ app.post("/api/login", async (req, res) => {
   } catch (err) { res.status(500).json({ error: "Server Error" }); }
 });
 
-// OTP Routes
+// ✅ SEND OTP ROUTE (UPDATED for Registration)
 app.post("/api/send-otp", async (req, res) => {
   try { 
       const { email, type } = req.body; 
-      const user = await User.findOne({ email });
-      if (!user) return res.status(404).json({ error: "User not found" }); 
-
       const otpCode = Math.floor(100000 + Math.random() * 900000).toString(); 
-      user.otp = otpCode; 
-      user.otpExpires = Date.now() + 10 * 60 * 1000; 
-      await user.save(); 
 
-      const logoUrl = "https://i.ibb.co/wZs0mpp2/screenshot-2025-11-25-at-10-24-21-pm-removebg-preview.png";
       let subject = "Verification Code";
       let heading = "Verification Code";
       let messageText = "Please use the code below to verify your identity.";
 
+      // Logic check for REGISTER vs FORGOT PASSWORD
       if (type === 'register') {
+          // Check if user already exists
+          const existingUser = await User.findOne({ email });
+          if (existingUser) return res.status(400).json({ error: "User already registered. Please Login." });
+
+          // Save to Temporary OTP collection (Upsert: Create new or update existing)
+          await Otp.findOneAndUpdate(
+              { email }, 
+              { otp: otpCode }, 
+              { upsert: true, new: true, setDefaultsOnInsert: true }
+          );
+
           subject = "Welcome to Zobbly! Verify your account";
           heading = "Verify Your Account";
           messageText = "Welcome to Zobbly! Use the OTP below to complete your registration.";
-      } else if (type === 'forgot') {
-          subject = "Reset Password Request - Zobbly";
-          heading = "Reset Your Password";
-          messageText = "We received a request to reset your password. Use the code below to proceed.";
+
+      } else {
+          // EXISTING Logic for Forgot Password (requires User to exist)
+          const user = await User.findOne({ email });
+          if (!user) return res.status(404).json({ error: "User not found" }); 
+          
+          user.otp = otpCode; 
+          user.otpExpires = Date.now() + 10 * 60 * 1000; 
+          await user.save(); 
+
+          if (type === 'forgot') {
+              subject = "Reset Password Request - Zobbly";
+              heading = "Reset Your Password";
+              messageText = "We received a request to reset your password. Use the code below to proceed.";
+          }
       }
+
+      const logoUrl = "https://i.ibb.co/wZs0mpp2/screenshot-2025-11-25-at-10-24-21-pm-removebg-preview.png";
 
       const emailHtml = `
         <div style="font-family: 'Helvetica Neue', Arial, sans-serif; background-color: #f4f4f7; padding: 40px 20px; max-width: 600px; margin: 0 auto;">
@@ -344,12 +393,24 @@ app.post("/api/send-otp", async (req, res) => {
   }
 });
 
+// Verify OTP (General - Can be used for UI validation)
 app.post("/api/verify-otp", async (req, res) => {
   try { 
       const { email, otp } = req.body; 
+      
+      // Check in Temp OTP first (Registration case)
+      const tempOtp = await Otp.findOne({ email });
+      if (tempOtp && tempOtp.otp === otp) {
+          return res.json({ message: "Verified" });
+      }
+
+      // Check in User DB (Forgot Password case)
       const user = await User.findOne({ email }); 
-      if (!user || String(user.otp) !== String(otp)) return res.status(400).json({ error: "Invalid" }); 
-      res.json({ message: "Verified" }); 
+      if (user && String(user.otp) === String(otp)) {
+           return res.json({ message: "Verified" }); 
+      }
+
+      return res.status(400).json({ error: "Invalid OTP" }); 
   } catch (err) { res.status(500).json({ error: "Server Error" }); }
 });
 
