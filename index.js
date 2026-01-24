@@ -181,7 +181,7 @@ const Message = mongoose.model("Message", messageSchema);
 
 
 // --- 🔥 SMART PUSH NOTIFICATION HELPER ---
-const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
+/*const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
   try {
     const receiver = await User.findById(receiverId);
     
@@ -223,6 +223,76 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
           relatedId: finalRelatedId, 
           senderName: senderName,
           senderPhoto: senderPhotoUrl, 
+          click_action: "FLUTTER_NOTIFICATION_CLICK"
+        }
+      });
+      console.log(`✅ Notification Sent to ${receiver.name} | Type: ${type}`);
+    }
+  } catch (error) {
+    console.log("❌ Notification Error:", error.message);
+  }
+};*/
+
+// --- 🔥 CORRECTED SMART PUSH NOTIFICATION HELPER ---
+const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
+  try {
+    const receiver = await User.findById(receiverId);
+    
+    // Sender Details
+    const senderName = senderData.name || "Zobbly User";
+    
+    // 1. Sender Photo
+    let senderPhotoUrl = formatUrl(senderData.photo);
+    if (senderPhotoUrl === "") senderPhotoUrl = null; // Fix: Empty string nahi, null bhejo
+
+    // 2. Main Image Logic
+    let bigPictureUrl = postImage ? formatUrl(postImage) : senderPhotoUrl;
+    if (bigPictureUrl === "") bigPictureUrl = null; // Fix: Empty string allow mat karo
+
+    let title = "Zobbly";
+    if (type === 'follow') title = "New Follower";
+    if (type === 'like') title = "New Like";
+    if (type === 'comment') title = "New Comment";
+    if (type === 'message') title = senderName; 
+    if (type === 'post') title = `New Post from ${senderName}`;
+
+    const finalRelatedId = relatedId ? relatedId.toString() : "";
+
+    if (receiver && receiver.fcmToken) {
+      
+      // Notification Object Banao
+      const notificationPayload = {
+          title: title,
+          body: bodyText,
+      };
+
+      // Sirf tab image add karo jab URL valid ho (null na ho)
+      if (bigPictureUrl) {
+          notificationPayload.image = bigPictureUrl;
+      }
+
+      // Android Config Object
+      const androidNotification = {
+          icon: 'stock_ticker_update', 
+          color: '#7e22ce' 
+      };
+
+      // Sirf tab imageUrl add karo jab URL valid ho
+      if (bigPictureUrl) {
+          androidNotification.imageUrl = bigPictureUrl;
+      }
+
+      await admin.messaging().send({
+        token: receiver.fcmToken,
+        notification: notificationPayload,
+        android: {
+            notification: androidNotification
+        },
+        data: {
+          type: type, 
+          relatedId: finalRelatedId, 
+          senderName: senderName,
+          senderPhoto: senderPhotoUrl || "", // Data me empty string chalega
           click_action: "FLUTTER_NOTIFICATION_CLICK"
         }
       });
