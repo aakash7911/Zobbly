@@ -53,7 +53,16 @@ const storage = new CloudinaryStorage({
   },
 });
 
-const upload = multer({ storage }); // Ab files Cloudinary par jayengi
+//const upload = multer({ storage }); // Ab files Cloudinary par jayengi
+// Multer limit: 50MB tak allow karega
+const upload = multer({ 
+    storage,
+    limits: { fileSize: 50 * 1024 * 1024 } 
+});
+
+// Middleware limits: Express ko badi JSON body allow karne ke liye
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 // ------------------- MIDDLEWARE -------------------
 app.use(express.json());
@@ -763,7 +772,7 @@ app.post('/api/posts/report/:id', verifyToken, async (req, res) => {
 // --- FEED & POSTS ---
 
 // ✅ POST CREATION (Cloudinary Enabled)
-app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (req, res) => {
+/*app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (req, res) => {
     try {
         const img = req.file ? req.file.path : "";
         const newPost = new Post({ userId: req.user.id, content: req.body.content, image: img }); 
@@ -778,7 +787,35 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
                 message: `added a new post.`, relatedId: newPost._id
             }));
             await Notification.insertMany(notifications);
+        }*/app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (req, res) => {
+    try {
+        const fileUrl = req.file ? req.file.path : "";
+        // Check karein ki file video hai ya image
+        const isVideo = req.file ? req.file.mimetype.startsWith('video') : false;
+
+        const newPost = new Post({ 
+            userId: req.user.id, 
+            content: req.body.content, 
+            image: isVideo ? "" : fileUrl, // Agar video hai toh image empty
+            video: isVideo ? fileUrl : ""  // Agar video hai toh video field mein path
+        }); 
+        
+        await newPost.save();
+        
+        // Notifications logic (Optional - jaisa aapke code mein tha)
+        const user = await User.findById(req.user.id);
+        if(user && user.followers.length > 0) {
+            const notifications = user.followers.map(fId => ({
+                recipient: fId, sender: req.user.id, type: 'post',
+                message: `added a new post.`, relatedId: newPost._id
+            }));
+            await Notification.insertMany(notifications);
         }
+
+        res.status(201).json(newPost);
+    } catch(e) {
+        console.error(e);
+   
 
         // --- 🔴 SMART PUSH NOTIFICATION ---
         try {
@@ -1067,4 +1104,12 @@ app.get("/api/admin/cleanup-database", async (req, res) => {
         res.status(500).json({ error: "Cleanup Failed", details: e.message });
     }
 });
+const postSchema = new mongoose.Schema({
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    content: { type: String, required: true },
+    image: { type: String }, 
+    video: { type: String }, // Naya field video ke liye
+    likes: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }], 
+    // ... baki sab same rahega
+}, { timestamps: true });
 app.listen(PORT, () => console.log(`🚀 Zobbly Server Running on Port ${PORT}`));
