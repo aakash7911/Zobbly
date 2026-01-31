@@ -195,10 +195,18 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
           data: { type, relatedId: relatedId ? relatedId.toString() : "", click_action: "FLUTTER_NOTIFICATION_CLICK" }
       };
 
-      if(bigPictureUrl) {
-          payload.notification.image = bigPictureUrl;
-          payload.android.notification.imageUrl = bigPictureUrl;
-      }
+    // Sirf tabhi image bhejein agar URL sahi ho aur "http" se shuru ho
+if (bigPictureUrl && bigPictureUrl.startsWith("http")) {
+    payload.notification.image = bigPictureUrl;
+    // Android ke liye specific key
+    payload.android = {
+        notification: {
+            icon: 'stock_ticker_update',
+            color: '#7e22ce',
+            imageUrl: bigPictureUrl // Yahan image URL set karein
+        }
+    };
+}
 
       await admin.messaging().send({ token: receiver.fcmToken, ...payload });
       console.log(`✅ Notification Sent to ${receiver.name}`);
