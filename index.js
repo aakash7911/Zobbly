@@ -25,6 +25,7 @@ const multer = require("multer");
 const axios = require("axios");
 const path = require("path");
 const fs = require("fs");
+const CryptoJS = require("crypto-js"); // ADDED FOR ENCRYPTION
 
 // --- CLOUDINARY SETUP ---
 const cloudinary = require('cloudinary').v2;
@@ -35,37 +36,95 @@ const PORT = process.env.PORT || 5000;
 
 // Base Route
 app.get('/', (req, res) => {
-  console.log("🔍 Health Check Ping Recieved");
-  res.send("Hello! Server is Running (Zobbly Ultimate v4 with Full Debug Logs)");
+    console.log("🔍 Health Check Ping Recieved");
+    res.send("Hello! Server is Running (Zobbly Ultimate v4 - Secure & Multi-Cloud)");
 });
 
-// ------------------- CLOUDINARY CONFIGURATION -------------------
-try {
-    cloudinary.config({
-        cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-        api_key: process.env.CLOUDINARY_API_KEY,
-        api_secret: process.env.CLOUDINARY_API_SECRET
-    });
-    console.log("✅ Cloudinary Configured");
-} catch (err) {
-    console.error("❌ Cloudinary Config Error:", err.message);
+// ===================================================================
+// 🔐 ZOBBLY HEAVY ENCRYPTION / DECRYPTION LOGIC (Backend Side)
+// ===================================================================
+const CHAT_SECRET = process.env.CHAT_SECRET || "ZobblyChat_SecretKey_123";
+const MAGIC_WORD = process.env.MAGIC_WORD || "ZOBBLY_SECURE_AKASH";
+
+function encryptChat(msg) {
+    if (!msg) return msg;
+    let cipher = CryptoJS.AES.encrypt(msg, CHAT_SECRET).toString();
+    let mid = Math.floor(cipher.length / 2);
+    let finalCipher = cipher.slice(0, mid) + MAGIC_WORD + cipher.slice(mid);
+
+    console.log(`\n🔐 [ENCRYPTING MESSAGE]`);
+    console.log(`📄 Original: "${msg}"`);
+    console.log(`🔒 Encrypted: "${finalCipher}"`);
+
+    return finalCipher;
 }
 
-// Cloudinary Storage Engine
-const storage = new CloudinaryStorage({
-  cloudinary: cloudinary,
-  params: {
-    folder: 'zobbly_uploads',
-    allowed_formats: ['jpg', 'png', 'jpeg', 'mp4', 'mov', 'webm', 'pdf'], 
-    resource_type: 'auto' 
-  },
-});
+function decryptChat(cipherText) {
+    try {
+        if (!cipherText || typeof cipherText !== 'string' || !cipherText.includes(MAGIC_WORD)) {
+            return cipherText;
+        }
+        let cleanCipher = cipherText.split(MAGIC_WORD).join("");
+        let bytes = CryptoJS.AES.decrypt(cleanCipher, CHAT_SECRET);
+        let originalText = bytes.toString(CryptoJS.enc.Utf8);
 
-// Multer limit
-const upload = multer({ 
-    storage,
-    limits: { fileSize: 50 * 1024 * 1024 } 
-});
+        console.log(`\n🔓 [DECRYPTING MESSAGE]`);
+        console.log(`🔒 Encrypted: "${cipherText}"`);
+        console.log(`📄 Decrypted: "${originalText}"`);
+
+        return originalText ? originalText : "🔒 [Secure Zobbly Message]";
+    } catch (e) {
+        console.error("❌ Decryption failed! Hacker alert?", e.message);
+        return "🔒 [Encrypted Message]";
+    }
+}
+// ===================================================================
+
+// ===================================================================
+// ☁️ MULTI-CLOUDINARY SETUP (For Unlimited Free Storage)
+// ===================================================================
+const uploadMiddlewares = [];
+
+function setupCloudinaryAccount(cloudName, apiKey, apiSecret) {
+    if (!cloudName || !apiKey || !apiSecret) return;
+
+    // Yahan pe config change ho jayegi har baar
+    cloudinary.config({ cloud_name: cloudName, api_key: apiKey, api_secret: apiSecret });
+
+    const storage = new CloudinaryStorage({
+        cloudinary: cloudinary,
+        params: {
+            folder: 'zobbly_uploads',
+            allowed_formats: ['jpg', 'png', 'jpeg', 'mp4', 'mov', 'webm', 'pdf'],
+            resource_type: 'auto'
+        },
+    });
+
+    uploadMiddlewares.push(multer({ storage, limits: { fileSize: 50 * 1024 * 1024 } }));
+    console.log(`✅ Cloudinary Configured for Cloud: ${cloudName}`);
+}
+
+// Account 1 (Main - Jo pehle tha)
+setupCloudinaryAccount(process.env.CLOUDINARY_CLOUD_NAME, process.env.CLOUDINARY_API_KEY, process.env.CLOUDINARY_API_SECRET);
+// Account 2 (Extra Storage - Apne .env me add kar lena)
+setupCloudinaryAccount(process.env.CLOUDINARY_CLOUD_NAME_2, process.env.CLOUDINARY_API_KEY_2, process.env.CLOUDINARY_API_SECRET_2);
+// Account 3 (Extra Storage - Apne .env me add kar lena)
+setupCloudinaryAccount(process.env.CLOUDINARY_CLOUD_NAME_3, process.env.CLOUDINARY_API_KEY_3, process.env.CLOUDINARY_API_SECRET_3);
+
+// Agar koi bhi cloudinary nahi set kiya toh error se bachne ke liye fallback
+if (uploadMiddlewares.length === 0) {
+    console.log("⚠️ No Cloudinary setup found. Using local memory fallback.");
+    uploadMiddlewares.push(multer({ dest: 'uploads/', limits: { fileSize: 50 * 1024 * 1024 } }));
+}
+
+// Ye function randomly decide karega ki photo/video kis account me jayegi
+const getUploadMiddleware = (fieldName) => {
+    return (req, res, next) => {
+        const randomIndex = Math.floor(Math.random() * uploadMiddlewares.length);
+        uploadMiddlewares[randomIndex].single(fieldName)(req, res, next);
+    };
+};
+// ===================================================================
 
 // ------------------- MIDDLEWARE -------------------
 app.use(express.json({ limit: '50mb' }));
@@ -79,53 +138,53 @@ app.use(cors({
 // ------------------- DATABASE CONNECT -------------------
 console.log("⏳ Connecting to MongoDB...");
 mongoose.connect(process.env.MONGO_URI)
-  .then(() => console.log("✅ MongoDB Connected Successfully"))
-  .catch((err) => console.error("❌ MongoDB Connection Error:", err));
+    .then(() => console.log("✅ MongoDB Connected Successfully"))
+    .catch((err) => console.error("❌ MongoDB Connection Error:", err));
 
 // --- URL HELPER ---
 const formatUrl = (url) => {
     if (!url || url === "") return "";
-    if (url.startsWith("http")) return url; 
-    return `https://zobbly.onrender.com${url.startsWith('/') ? '' : '/'}${url}`; 
+    if (url.startsWith("http")) return url;
+    return `https://zobbly.onrender.com${url.startsWith('/') ? '' : '/'}${url}`;
 };
 
 // ======================= MIDDLEWARE =======================
 const verifyToken = (req, res, next) => {
-  const token = req.header("x-auth-token");
-  if (!token) {
-      console.log("⚠️ Access Denied: No Token Provided for route:", req.originalUrl);
-      return res.status(401).json({ error: "Access Denied" });
-  }
-  try {
-    const verified = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = verified;
-    // Update Last Active (Background)
-    User.findByIdAndUpdate(verified.id, { lastActive: new Date() }).exec();
-    next();
-  } catch (err) { 
-      console.log("❌ Invalid Token Attempt:", err.message);
-      res.status(400).json({ error: "Invalid Token" }); 
-  }
+    const token = req.header("x-auth-token");
+    if (!token) {
+        console.log("⚠️ Access Denied: No Token Provided for route:", req.originalUrl);
+        return res.status(401).json({ error: "Access Denied" });
+    }
+    try {
+        const verified = jwt.verify(token, process.env.JWT_SECRET);
+        req.user = verified;
+        // Update Last Active (Background)
+        User.findByIdAndUpdate(verified.id, { lastActive: new Date() }).exec();
+        next();
+    } catch (err) {
+        console.log("❌ Invalid Token Attempt:", err.message);
+        res.status(400).json({ error: "Invalid Token" });
+    }
 };
 
 // ======================= SCHEMAS =======================
 const userSchema = new mongoose.Schema({
-  name: { type: String, required: true },
-  username: { type: String, unique: true, trim: true, lowercase: true }, 
-  email: { type: String, unique: true, required: true },
-  password: { type: String, required: true },
-  fcmToken: { type: String }, 
-  headline: { type: String, default: "Zobbly User" },
-  photo: { type: String, default: "" },
-  country: { type: String, default: "India" },
-  language: { type: String, default: "en" },
-  otp: { type: String }, otpExpires: { type: Date }, 
-  experience: [{ company: String, role: String, year: String }],
-  reportCount: { type: Number, default: 0 }, 
-  blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }], 
-  followers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
-  following: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
-  lastActive: { type: Date, default: Date.now }
+    name: { type: String, required: true },
+    username: { type: String, unique: true, trim: true, lowercase: true },
+    email: { type: String, unique: true, required: true },
+    password: { type: String, required: true },
+    fcmToken: { type: String },
+    headline: { type: String, default: "Zobbly User" },
+    photo: { type: String, default: "" },
+    country: { type: String, default: "India" },
+    language: { type: String, default: "en" },
+    otp: { type: String }, otpExpires: { type: Date },
+    experience: [{ company: String, role: String, year: String }],
+    reportCount: { type: Number, default: 0 },
+    blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    followers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    following: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    lastActive: { type: Date, default: Date.now }
 }, { timestamps: true });
 
 const User = mongoose.model("User", userSchema);
@@ -133,16 +192,16 @@ const User = mongoose.model("User", userSchema);
 const otpSchema = new mongoose.Schema({
     email: { type: String, required: true },
     otp: { type: String, required: true },
-    createdAt: { type: Date, default: Date.now, expires: 600 } 
+    createdAt: { type: Date, default: Date.now, expires: 600 }
 });
 const Otp = mongoose.model("Otp", otpSchema);
 
 const notificationSchema = new mongoose.Schema({
     recipient: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-    sender: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true }, 
-    type: { type: String, required: true }, 
+    sender: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    type: { type: String, required: true },
     message: { type: String },
-    relatedId: { type: String }, 
+    relatedId: { type: String },
     isRead: { type: Boolean, default: false }
 }, { timestamps: true });
 
@@ -151,10 +210,10 @@ const Notification = mongoose.model("Notification", notificationSchema);
 const postSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     content: { type: String, required: true },
-    image: { type: String }, 
-    video: { type: String }, 
-    likes: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }], 
-    comments: [{ 
+    image: { type: String },
+    video: { type: String },
+    likes: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    comments: [{
         userId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
         userName: String,
         text: String,
@@ -170,9 +229,9 @@ const Post = mongoose.model("Post", postSchema);
 const messageSchema = new mongoose.Schema({
     senderId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     receiverId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-    content: { type: String }, 
-    type: { type: String, default: "text" }, 
-    fileUrl: { type: String }, 
+    content: { type: String },
+    type: { type: String, default: "text" },
+    fileUrl: { type: String },
     timestamp: { type: Date, default: Date.now }
 }, { timestamps: true });
 
@@ -181,60 +240,60 @@ const Message = mongoose.model("Message", messageSchema);
 
 // --- 🔥 SMART PUSH NOTIFICATION HELPER ---
 const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
-  console.log(`🔔 Preparing Notification for UserID: ${receiverId}`); // DEBUG
-  try {
-    const receiver = await User.findById(receiverId);
-    
-    if(!receiver) {
-        console.log("❌ Notification Failed: Receiver not found in DB");
-        return;
-    }
-    if(!receiver.fcmToken) {
-        console.log(`⚠️ Notification Skipped: No FCM Token for ${receiver.name}`);
-        return;
-    }
+    console.log(`🔔 Preparing Notification for UserID: ${receiverId}`); // DEBUG
+    try {
+        const receiver = await User.findById(receiverId);
 
-    const senderName = senderData.name || "Zobbly User";
-    let senderPhotoUrl = formatUrl(senderData.photo);
-    if(senderPhotoUrl === "") senderPhotoUrl = null;
+        if (!receiver) {
+            console.log("❌ Notification Failed: Receiver not found in DB");
+            return;
+        }
+        if (!receiver.fcmToken) {
+            console.log(`⚠️ Notification Skipped: No FCM Token for ${receiver.name}`);
+            return;
+        }
 
-    let bigPictureUrl = postImage ? formatUrl(postImage) : senderPhotoUrl;
-    if(bigPictureUrl === "") bigPictureUrl = null;
+        const senderName = senderData.name || "Zobbly User";
+        let senderPhotoUrl = formatUrl(senderData.photo);
+        if (senderPhotoUrl === "") senderPhotoUrl = null;
 
-    let title = "Zobbly";
-    if (type === 'follow') title = "New Follower";
-    if (type === 'like') title = "New Like";
-    if (type === 'comment') title = "New Comment";
-    if (type === 'message') title = senderName; 
-    if (type === 'post') title = `New Post from ${senderName}`;
+        let bigPictureUrl = postImage ? formatUrl(postImage) : senderPhotoUrl;
+        if (bigPictureUrl === "") bigPictureUrl = null;
 
-    console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
+        let title = "Zobbly";
+        if (type === 'follow') title = "New Follower";
+        if (type === 'like') title = "New Like";
+        if (type === 'comment') title = "New Comment";
+        if (type === 'message') title = senderName;
+        if (type === 'post') title = `New Post from ${senderName}`;
 
-    const payload = {
-        notification: { title, body: bodyText },
-        android: { notification: { icon: 'stock_ticker_update', color: '#7e22ce' } },
-        data: { type, relatedId: relatedId ? relatedId.toString() : "", click_action: "FLUTTER_NOTIFICATION_CLICK" }
-    };
+        console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
 
-    if (bigPictureUrl && bigPictureUrl.startsWith("http")) {
-        payload.notification.image = bigPictureUrl;
-        payload.android = {
-            notification: {
-                icon: 'stock_ticker_update',
-                color: '#7e22ce',
-                imageUrl: bigPictureUrl 
-            }
+        const payload = {
+            notification: { title, body: bodyText },
+            android: { notification: { icon: 'stock_ticker_update', color: '#7e22ce' } },
+            data: { type, relatedId: relatedId ? relatedId.toString() : "", click_action: "FLUTTER_NOTIFICATION_CLICK" }
         };
-    }
 
-    const response = await admin.messaging().send({ token: receiver.fcmToken, ...payload });
-    console.log(`✅ Notification Sent Successfully! MessageID: ${response}`);
-  } catch (error) { 
-      console.error("❌ Notification Sending Failed:", error); 
-      if(error.code === 'messaging/registration-token-not-registered') {
-          console.log("⚠️ Token Invalid/Expired. User needs to re-login.");
-      }
-  }
+        if (bigPictureUrl && bigPictureUrl.startsWith("http")) {
+            payload.notification.image = bigPictureUrl;
+            payload.android = {
+                notification: {
+                    icon: 'stock_ticker_update',
+                    color: '#7e22ce',
+                    imageUrl: bigPictureUrl
+                }
+            };
+        }
+
+        const response = await admin.messaging().send({ token: receiver.fcmToken, ...payload });
+        console.log(`✅ Notification Sent Successfully! MessageID: ${response}`);
+    } catch (error) {
+        console.error("❌ Notification Sending Failed:", error);
+        if (error.code === 'messaging/registration-token-not-registered') {
+            console.log("⚠️ Token Invalid/Expired. User needs to re-login.");
+        }
+    }
 };
 
 // ======================= API ROUTES =======================
@@ -251,118 +310,118 @@ app.put("/api/user/fcm-token", verifyToken, async (req, res) => {
         await User.findByIdAndUpdate(req.user.id, { fcmToken: fcmToken });
         console.log(`✅ FCM Token Updated for UserID: ${req.user.id}`);
         res.json({ message: "Token Updated" });
-    } catch (err) { 
+    } catch (err) {
         console.error("❌ Token Update Error:", err);
-        res.status(500).json({ error: "Error" }); 
+        res.status(500).json({ error: "Error" });
     }
 });
 
 // ✅ REGISTER ROUTE
 app.post("/api/register", async (req, res) => {
-  console.log("📥 Register Request:", req.body.email); // DEBUG
-  try { 
-      const { name, email, password, username, country, language, otp } = req.body; 
-      if (!otp) return res.status(400).json({ error: "OTP Required" });
+    console.log("📥 Register Request:", req.body.email); // DEBUG
+    try {
+        const { name, email, password, username, country, language, otp } = req.body;
+        if (!otp) return res.status(400).json({ error: "OTP Required" });
 
-      const validOtp = await Otp.findOne({ email });
-      if (!validOtp || validOtp.otp !== otp) {
-          console.log("❌ Register Failed: Invalid OTP");
-          return res.status(400).json({ error: "Invalid OTP" });
-      }
+        const validOtp = await Otp.findOne({ email });
+        if (!validOtp || validOtp.otp !== otp) {
+            console.log("❌ Register Failed: Invalid OTP");
+            return res.status(400).json({ error: "Invalid OTP" });
+        }
 
-      const finalUsername = username || email.split('@')[0] + Math.floor(Math.random() * 1000);
-      if(await User.findOne({ $or: [{ email }, { username: finalUsername }] })) {
-          console.log("❌ Register Failed: User Exists");
-          return res.status(400).json({ error: "User Exists" }); 
-      }
-      
-      const hash = await bcrypt.hash(password, 10); 
-      await new User({ name, email, password: hash, username: finalUsername, country, language }).save(); 
-      await Otp.deleteOne({ email });
-      console.log("✅ User Registered Successfully:", email);
-      res.json({ message: "Registered Successfully" }); 
-  } catch (err) { 
-      console.error("❌ Register Error:", err);
-      res.status(500).json({ error: "Server Error" }); 
-  }
+        const finalUsername = username || email.split('@')[0] + Math.floor(Math.random() * 1000);
+        if (await User.findOne({ $or: [{ email }, { username: finalUsername }] })) {
+            console.log("❌ Register Failed: User Exists");
+            return res.status(400).json({ error: "User Exists" });
+        }
+
+        const hash = await bcrypt.hash(password, 10);
+        await new User({ name, email, password: hash, username: finalUsername, country, language }).save();
+        await Otp.deleteOne({ email });
+        console.log("✅ User Registered Successfully:", email);
+        res.json({ message: "Registered Successfully" });
+    } catch (err) {
+        console.error("❌ Register Error:", err);
+        res.status(500).json({ error: "Server Error" });
+    }
 });
 
 // ✅ LOGIN ROUTE
 app.post("/api/login", async (req, res) => {
-  console.log("📥 Login Attempt:", req.body.email); // DEBUG
-  try { 
-      const { email, password } = req.body; 
-      const user = await User.findOne({ email }); 
-      if(!user || !(await bcrypt.compare(password, user.password))) {
-          console.log("❌ Login Failed: Incorrect Credentials");
-          return res.status(400).json({error: "Invalid Credentials"}); 
-      }
-      const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET); 
-      console.log("✅ Login Success:", user.name);
-      res.json({ token, user: { _id: user._id, name: user.name, username: user.username, email: user.email, photo: user.photo, country: user.country, blockedUsers: user.blockedUsers } }); 
-  } catch (err) { 
-      console.error("❌ Login Error:", err);
-      res.status(500).json({ error: "Server Error" }); 
-  }
+    console.log("📥 Login Attempt:", req.body.email); // DEBUG
+    try {
+        const { email, password } = req.body;
+        const user = await User.findOne({ email });
+        if (!user || !(await bcrypt.compare(password, user.password))) {
+            console.log("❌ Login Failed: Incorrect Credentials");
+            return res.status(400).json({ error: "Invalid Credentials" });
+        }
+        const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET);
+        console.log("✅ Login Success:", user.name);
+        res.json({ token, user: { _id: user._id, name: user.name, username: user.username, email: user.email, photo: user.photo, country: user.country, blockedUsers: user.blockedUsers } });
+    } catch (err) {
+        console.error("❌ Login Error:", err);
+        res.status(500).json({ error: "Server Error" });
+    }
 });
 
 // ✅ SEND OTP ROUTE
 app.post("/api/send-otp", async (req, res) => {
-  console.log("📥 Sending OTP to:", req.body.email); // DEBUG
-  try { 
-      const { email, type } = req.body; 
-      const otpCode = Math.floor(100000 + Math.random() * 900000).toString(); 
+    console.log("📥 Sending OTP to:", req.body.email); // DEBUG
+    try {
+        const { email, type } = req.body;
+        const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
 
-      if (type === 'register') {
-          const exists = await User.findOne({ email });
-          if (exists) return res.status(400).json({ error: "User already registered" });
-          await Otp.findOneAndUpdate({ email }, { otp: otpCode }, { upsert: true, new: true });
-      } else {
-          const user = await User.findOne({ email }); 
-          if (!user) return res.status(404).json({ error: "User not found" }); 
-          user.otp = otpCode; user.otpExpires = Date.now() + 600000;
-          await user.save(); 
-      }
+        if (type === 'register') {
+            const exists = await User.findOne({ email });
+            if (exists) return res.status(400).json({ error: "User already registered" });
+            await Otp.findOneAndUpdate({ email }, { otp: otpCode }, { upsert: true, new: true });
+        } else {
+            const user = await User.findOne({ email });
+            if (!user) return res.status(404).json({ error: "User not found" });
+            user.otp = otpCode; user.otpExpires = Date.now() + 600000;
+            await user.save();
+        }
 
-      await axios.post("https://api.brevo.com/v3/smtp/email", {
-        sender: { name: "Zobbly", email: process.env.SENDER_EMAIL },
-        to: [{ email: email }],
-        subject: "Verification Code",
-        htmlContent: `<p>Your code is: <b>${otpCode}</b></p>`
-      }, { headers: { "api-key": process.env.BREVO_API_KEY, "content-type": "application/json" } });
+        await axios.post("https://api.brevo.com/v3/smtp/email", {
+            sender: { name: "Zobbly", email: process.env.SENDER_EMAIL },
+            to: [{ email: email }],
+            subject: "Verification Code",
+            htmlContent: `<p>Your code is: <b>${otpCode}</b></p>`
+        }, { headers: { "api-key": process.env.BREVO_API_KEY, "content-type": "application/json" } });
 
-      console.log("✅ OTP Email Sent Successfully");
-      res.json({ message: "OTP Sent" }); 
-  } catch (err) { 
-      console.error("❌ OTP Send Error:", err.message);
-      res.status(500).json({ error: "Email failed" }); 
-  }
+        console.log("✅ OTP Email Sent Successfully");
+        res.json({ message: "OTP Sent" });
+    } catch (err) {
+        console.error("❌ OTP Send Error:", err.message);
+        res.status(500).json({ error: "Email failed" });
+    }
 });
 
 // ✅ VERIFY OTP
 app.post("/api/verify-otp", async (req, res) => {
-  try { 
-      const { email, otp } = req.body; 
-      const tempOtp = await Otp.findOne({ email });
-      if (tempOtp && tempOtp.otp === otp) return res.json({ message: "Verified" });
+    try {
+        const { email, otp } = req.body;
+        const tempOtp = await Otp.findOne({ email });
+        if (tempOtp && tempOtp.otp === otp) return res.json({ message: "Verified" });
 
-      const user = await User.findOne({ email }); 
-      if (user && String(user.otp) === String(otp)) return res.json({ message: "Verified" });
+        const user = await User.findOne({ email });
+        if (user && String(user.otp) === String(otp)) return res.json({ message: "Verified" });
 
-      return res.status(400).json({ error: "Invalid OTP" }); 
-  } catch (err) { res.status(500).json({ error: "Server Error" }); }
+        return res.status(400).json({ error: "Invalid OTP" });
+    } catch (err) { res.status(500).json({ error: "Server Error" }); }
 });
 
 app.post("/api/reset-password", async (req, res) => {
-  try {
-    const { email, newPassword } = req.body;
-    const user = await User.findOne({ email });
-    if (!user) return res.status(404).json({ error: "User not found" });
-    user.password = await bcrypt.hash(newPassword, 10);
-    user.otp = undefined; 
-    await user.save();
-    res.json({ message: "Updated" });
-  } catch (err) { res.status(500).json({ error: "Server Error" }); }
+    try {
+        const { email, newPassword } = req.body;
+        const user = await User.findOne({ email });
+        if (!user) return res.status(404).json({ error: "User not found" });
+        user.password = await bcrypt.hash(newPassword, 10);
+        user.otp = undefined;
+        await user.save();
+        res.json({ message: "Updated" });
+    } catch (err) { res.status(500).json({ error: "Server Error" }); }
 });
 
 // --- USER & PROFILE ROUTES ---
@@ -377,28 +436,28 @@ app.get("/api/user/profile/:id", async (req, res) => {
 
 app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
     try {
-        const targetId = req.params.id; 
-        if(targetId === req.user.id) return res.status(400).json({error: "Cannot follow yourself"});
-        
+        const targetId = req.params.id;
+        if (targetId === req.user.id) return res.status(400).json({ error: "Cannot follow yourself" });
+
         const targetUser = await User.findById(targetId);
         const me = await User.findById(req.user.id);
         const isFollowing = targetUser.followers.includes(req.user.id);
 
-        if(isFollowing) {
+        if (isFollowing) {
             await User.findByIdAndUpdate(targetId, { $pull: { followers: req.user.id } });
             await User.findByIdAndUpdate(req.user.id, { $pull: { following: targetId } });
             res.json({ status: "unfollowed" });
         } else {
             await User.findByIdAndUpdate(targetId, { $addToSet: { followers: req.user.id } });
             await User.findByIdAndUpdate(req.user.id, { $addToSet: { following: targetId } });
-            
+
             // Notification
             await new Notification({ recipient: targetId, sender: req.user.id, type: 'follow', message: `started following you.` }).save();
             await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
-            
+
             res.json({ status: "followed" });
         }
-    } catch(e) { res.status(500).json({error: "Error"}); }
+    } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
 app.get("/api/user/followers/:id", verifyToken, async (req, res) => {
@@ -409,20 +468,21 @@ app.get("/api/user/following/:id", verifyToken, async (req, res) => {
     try { const user = await User.findById(req.params.id).populate("following", "name photo username"); res.json(user.following); } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
-app.put("/api/user/update", verifyToken, async (req, res) => { 
-    try { await User.findByIdAndUpdate(req.user.id, req.body); res.json({ message: "Updated" }); } catch(e) { res.status(500).json({error:"Error"}); } 
+app.put("/api/user/update", verifyToken, async (req, res) => {
+    try { await User.findByIdAndUpdate(req.user.id, req.body); res.json({ message: "Updated" }); } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
-app.post("/api/user/upload-photo", verifyToken, upload.single("photo"), async (req, res) => { 
-    if (!req.file) return res.status(400).json({ error: "No file" }); 
-    const url = req.file.path; 
-    await User.findByIdAndUpdate(req.user.id, { photo: url }); 
-    res.json({ photoUrl: url }); 
+// 🔥 Changed to use getUploadMiddleware for Multi-Cloudinary
+app.post("/api/user/upload-photo", verifyToken, getUploadMiddleware("photo"), async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: "No file" });
+    const url = req.file.path;
+    await User.findByIdAndUpdate(req.user.id, { photo: url });
+    res.json({ photoUrl: url });
 });
 
-app.get("/api/search", verifyToken, async (req, res) => { 
-    const users = await User.find({ name: { $regex: req.query.q, $options: "i" } }).select("name photo username"); 
-    res.json(users); 
+app.get("/api/search", verifyToken, async (req, res) => {
+    const users = await User.find({ name: { $regex: req.query.q, $options: "i" } }).select("name photo username");
+    res.json(users);
 });
 
 app.put('/api/user/block/:id', verifyToken, async (req, res) => {
@@ -430,7 +490,7 @@ app.put('/api/user/block/:id', verifyToken, async (req, res) => {
         const targetId = req.params.id;
         const me = await User.findById(req.user.id);
         const isBlocked = me.blockedUsers.includes(targetId);
-        
+
         if (isBlocked) {
             await User.findByIdAndUpdate(req.user.id, { $pull: { blockedUsers: targetId } });
             res.json({ status: 'unblocked' });
@@ -449,11 +509,11 @@ app.post('/api/user/report/:id', verifyToken, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// --- 🔥 POST CREATION (FIXED FOR VIDEO & IMAGE) ---
-app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (req, res) => {
+// --- 🔥 POST CREATION (FIXED FOR VIDEO & IMAGE WITH MULTI-CLOUD) ---
+app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), async (req, res) => {
     console.log("📥 Create Post Request Recieved"); // DEBUG
     try {
-        if(req.file) {
+        if (req.file) {
             console.log("📁 File Detected:", req.file.path, "Type:", req.file.mimetype);
         } else {
             console.log("📝 Text-only post");
@@ -463,32 +523,32 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
         // Check if uploaded file is video
         const isVideo = req.file ? req.file.mimetype.startsWith('video') : false;
 
-        const newPost = new Post({ 
-            userId: req.user.id, 
-            content: req.body.content, 
+        const newPost = new Post({
+            userId: req.user.id,
+            content: req.body.content,
             image: isVideo ? "" : fileUrl,
             video: isVideo ? fileUrl : "",
             category: isVideo ? 'reel' : 'general'
-        }); 
-        
+        });
+
         await newPost.save();
         console.log("✅ Post Saved to DB. ID:", newPost._id);
-        
+
         // Notify followers
         const user = await User.findById(req.user.id);
-        if(user && user.followers.length > 0) {
+        if (user && user.followers.length > 0) {
             console.log(`🔔 Sending Notifications to ${user.followers.length} followers`);
-            
+
             const notifications = user.followers.map(fId => ({
                 recipient: fId, sender: req.user.id, type: 'post',
                 message: `added a new post.`, relatedId: newPost._id
             }));
             await Notification.insertMany(notifications);
-            
+
             // Push Notif to all followers (simplified)
             const followers = await User.find({ _id: { $in: user.followers }, fcmToken: { $exists: true } });
             const tokens = followers.map(u => u.fcmToken);
-            if(tokens.length > 0) {
+            if (tokens.length > 0) {
                 console.log(`📤 Broadcasting FCM to ${tokens.length} devices`);
                 await admin.messaging().sendEachForMulticast({
                     tokens,
@@ -497,25 +557,25 @@ app.post("/api/posts/create", verifyToken, upload.single("postImage"), async (re
             }
         }
         res.status(201).json(newPost);
-    } catch(e) {
+    } catch (e) {
         console.error("❌ Post Create Error:", e);
-        res.status(500).json({error: "Upload Failed"});
+        res.status(500).json({ error: "Upload Failed" });
     }
 });
 
-app.get("/api/posts", verifyToken, async (req, res) => { 
+app.get("/api/posts", verifyToken, async (req, res) => {
     try {
         const currentUser = await User.findById(req.user.id);
         const posts = await Post.find({ userId: { $nin: currentUser.blockedUsers } })
             .populate("userId", "name photo username country")
             .sort({ createdAt: -1 });
         res.json(posts);
-    } catch(e) { res.status(500).json({error: "Error"}); }
+    } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
-app.delete("/api/posts/:id", verifyToken, async (req, res) => { 
-    await Post.findOneAndDelete({ _id: req.params.id, userId: req.user.id }); 
-    res.json({ message: "Deleted" }); 
+app.delete("/api/posts/:id", verifyToken, async (req, res) => {
+    await Post.findOneAndDelete({ _id: req.params.id, userId: req.user.id });
+    res.json({ message: "Deleted" });
 });
 
 app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
@@ -523,7 +583,7 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
         const post = await Post.findById(req.params.id);
         const user = await User.findById(req.user.id);
 
-        if(post.likes.includes(req.user.id)) {
+        if (post.likes.includes(req.user.id)) {
             post.likes.pull(req.user.id);
         } else {
             post.likes.push(req.user.id);
@@ -534,7 +594,7 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
         }
         await post.save();
         res.json(post.likes);
-    } catch (e) { res.status(500).json({error: "Error"}); }
+    } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
 app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
@@ -561,7 +621,7 @@ app.delete("/api/posts/comment/:postId/:commentId", verifyToken, async (req, res
 });
 
 app.get("/api/notifications", verifyToken, async (req, res) => {
-    const notifs = await Notification.find({ recipient: req.user.id }).populate("sender", "name photo").sort({createdAt: -1});
+    const notifs = await Notification.find({ recipient: req.user.id }).populate("sender", "name photo").sort({ createdAt: -1 });
     res.json(notifs);
 });
 
@@ -570,37 +630,55 @@ app.delete('/api/notifications/:id', verifyToken, async (req, res) => {
     res.json({ msg: "Deleted" });
 });
 
-// --- CHAT ---
+// --- CHAT WITH ENCRYPTION & DECRYPTION ---
 app.get("/api/chat/conversations", verifyToken, async (req, res) => {
     const messages = await Message.find({ $or: [{ senderId: req.user.id }, { receiverId: req.user.id }] }).populate("senderId", "name photo").populate("receiverId", "name photo").sort({ timestamp: -1 });
-    const usersMap = new Map(); 
-    messages.forEach(msg => { 
-        const other = msg.senderId._id.toString() === req.user.id ? msg.receiverId : msg.senderId; 
-        if(!usersMap.has(other._id.toString())) usersMap.set(other._id.toString(), { _id: other._id, name: other.name, photo: other.photo }); 
+    const usersMap = new Map();
+    messages.forEach(msg => {
+        const other = msg.senderId._id.toString() === req.user.id ? msg.receiverId : msg.senderId;
+        if (!usersMap.has(other._id.toString())) usersMap.set(other._id.toString(), { _id: other._id, name: other.name, photo: other.photo });
     });
     res.json(Array.from(usersMap.values()));
 });
 
-app.get("/api/messages/:otherId", verifyToken, async (req, res) => { 
-    const msgs = await Message.find({ $or: [{ senderId: req.user.id, receiverId: req.params.otherId }, { senderId: req.params.otherId, receiverId: req.user.id }] }).sort({ timestamp: 1 }); 
-    res.json(msgs); 
+app.get("/api/messages/:otherId", verifyToken, async (req, res) => {
+    const msgs = await Message.find({ $or: [{ senderId: req.user.id, receiverId: req.params.otherId }, { senderId: req.params.otherId, receiverId: req.user.id }] }).sort({ timestamp: 1 });
+
+    // Yahan par hum message bhejte time usko wapas NORMAL TEXT (Decrypt) kar rahe hain
+    const decryptedMsgs = msgs.map(msg => {
+        let cleanContent = msg.content;
+        if (msg.type === 'text') {
+            cleanContent = decryptChat(msg.content);
+        }
+        return {
+            _id: msg._id, senderId: msg.senderId, receiverId: msg.receiverId,
+            content: cleanContent, type: msg.type, fileUrl: msg.fileUrl, createdAt: msg.createdAt
+        };
+    });
+
+    res.json(decryptedMsgs);
 });
 
-app.post("/api/messages", verifyToken, async (req, res) => { 
+app.post("/api/messages", verifyToken, async (req, res) => {
     const { receiverId, content } = req.body;
-    await new Message({ senderId: req.user.id, receiverId, content }).save(); 
-    
-    // NOTIFICATION FOR MESSAGE
-    const user = await User.findById(req.user.id);
-    await sendPushNotification(receiverId, `${user.name}: ${content}`, 'message', user, user._id);
 
-    res.json({ message: "Sent" }); 
+    // DB me message save karne se pehle use ENCRYPT (Lock) kar do
+    const securedContent = encryptChat(content);
+
+    await new Message({ senderId: req.user.id, receiverId, content: securedContent }).save();
+
+    // NOTIFICATION FOR MESSAGE (Notification me plain text mat bhejo for high security, but for now sending generic msg)
+    const user = await User.findById(req.user.id);
+    await sendPushNotification(receiverId, `${user.name}: sent a secure message.`, 'message', user, user._id);
+
+    res.json({ message: "Sent" });
 });
 
-app.post("/api/messages/upload", verifyToken, upload.single("chatFile"), async (req, res) => { 
+// 🔥 Changed to use getUploadMiddleware for Multi-Cloudinary
+app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), async (req, res) => {
     const type = req.file.mimetype.startsWith("video") ? "video" : "image";
-    await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: req.file.path }).save(); 
-    res.json({ message: "File Sent" }); 
+    await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: req.file.path }).save();
+    res.json({ message: "File Sent" });
 });
 
 app.delete("/api/messages/:id", verifyToken, async (req, res) => { await Message.findByIdAndDelete(req.params.id); res.json({ message: "Deleted" }); });
