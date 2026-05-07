@@ -428,7 +428,11 @@ app.post("/api/reset-password", async (req, res) => {
 app.get("/api/user/profile/:id", async (req, res) => {
     try {
         const user = await User.findById(req.params.id).select("-password -otp");
-        const posts = await Post.find({ userId: req.params.id }).populate("userId", "name photo").sort({ createdAt: -1 });
+        // ✅ FIX 1 YAHAN LAGA HAI (populate "comments.userId")
+        const posts = await Post.find({ userId: req.params.id })
+            .populate("userId", "name photo")
+            .populate("comments.userId", "name photo username")
+            .sort({ createdAt: -1 });
         if (!user) return res.status(404).json({ error: "User not found" });
         res.json({ user, posts });
     } catch (e) { res.status(500).json({ error: "Error" }); }
@@ -566,8 +570,10 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
 app.get("/api/posts", verifyToken, async (req, res) => {
     try {
         const currentUser = await User.findById(req.user.id);
+        // ✅ FIX 2 YAHAN LAGA HAI (populate "comments.userId")
         const posts = await Post.find({ userId: { $nin: currentUser.blockedUsers } })
             .populate("userId", "name photo username country")
+            .populate("comments.userId", "name photo username")
             .sort({ createdAt: -1 });
         res.json(posts);
     } catch (e) { res.status(500).json({ error: "Error" }); }
@@ -614,10 +620,20 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
 });
 
 app.delete("/api/posts/comment/:postId/:commentId", verifyToken, async (req, res) => {
-    const post = await Post.findById(req.params.postId);
-    post.comments.id(req.params.commentId).deleteOne();
-    await post.save();
-    res.json(post.comments);
+    try {
+        const post = await Post.findById(req.params.postId);
+        const comment = post.comments.id(req.params.commentId);
+        if(!comment) return res.status(404).json({error: "Comment not found"});
+
+        // ✅ FIX 3 YAHAN LAGA HAI (Security check for comment deletion)
+        if (post.userId.toString() !== req.user.id && comment.userId.toString() !== req.user.id) {
+            return res.status(403).json({ error: "Unauthorized to delete this comment" });
+        }
+
+        comment.deleteOne();
+        await post.save();
+        res.json(post.comments);
+    } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
 app.get("/api/notifications", verifyToken, async (req, res) => {
