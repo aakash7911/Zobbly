@@ -239,7 +239,7 @@ const Message = mongoose.model("Message", messageSchema);
 
 
 // --- 🔥 SMART PUSH NOTIFICATION HELPER ---
-const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
+/*const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
     console.log(`🔔 Preparing Notification for UserID: ${receiverId}`); // DEBUG
     try {
         const receiver = await User.findById(receiverId);
@@ -286,6 +286,68 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
             };
         }
 
+        const response = await admin.messaging().send({ token: receiver.fcmToken, ...payload });
+        console.log(`✅ Notification Sent Successfully! MessageID: ${response}`);
+    } catch (error) {
+        console.error("❌ Notification Sending Failed:", error);
+        if (error.code === 'messaging/registration-token-not-registered') {
+            console.log("⚠️ Token Invalid/Expired. User needs to re-login.");
+        }
+    }
+};*/
+
+
+// --- 🔥 SMART PUSH NOTIFICATION HELPER (Updated for New Android Versions) ---
+const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
+    console.log(`🔔 Preparing Notification for UserID: ${receiverId}`); // DEBUG
+    try {
+        const receiver = await User.findById(receiverId);
+
+        if (!receiver) {
+            console.log("❌ Notification Failed: Receiver not found in DB");
+            return;
+        }
+        if (!receiver.fcmToken) {
+            console.log(`⚠️ Notification Skipped: No FCM Token for ${receiver.name}`);
+            return;
+        }
+
+        const senderName = senderData.name || "Zobbly User";
+        let senderPhotoUrl = formatUrl(senderData.photo);
+        if (senderPhotoUrl === "") senderPhotoUrl = null;
+
+        let bigPictureUrl = postImage ? formatUrl(postImage) : senderPhotoUrl;
+        if (bigPictureUrl === "") bigPictureUrl = null;
+
+        let title = "Zobbly";
+        if (type === 'follow') title = "New Follower";
+        if (type === 'like') title = "New Like";
+        if (type === 'comment') title = "New Comment";
+        if (type === 'message') title = senderName;
+        if (type === 'post') title = `New Post from ${senderName}`;
+
+        console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
+
+        // ✅ SAHI PAYLOAD: Purane app ke liye notification/data rakha hai, 
+        // aur naye app ke liye 'channelId' add kar diya hai.
+        const payload = {
+            notification: { title, body: bodyText },
+            android: { 
+                notification: { 
+                    icon: 'stock_ticker_update', 
+                    color: '#7e22ce',
+                    channelId: 'zobbly_notification_channel' // 👈 Ye naye app ke liye zaroori hai
+                } 
+            },
+            data: { type, relatedId: relatedId ? relatedId.toString() : "", click_action: "FLUTTER_NOTIFICATION_CLICK" }
+        };
+
+        if (bigPictureUrl && bigPictureUrl.startsWith("http")) {
+            payload.notification.image = bigPictureUrl;
+            payload.android.notification.imageUrl = bigPictureUrl; // Android specific image
+        }
+
+        // Final Send
         const response = await admin.messaging().send({ token: receiver.fcmToken, ...payload });
         console.log(`✅ Notification Sent Successfully! MessageID: ${response}`);
     } catch (error) {
