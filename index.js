@@ -773,4 +773,26 @@ app.get("/api/admin/cleanup-database", async (req, res) => {
     res.json({ message: "Cleanup Done" });
 });
 
+// Manual Token Update Route (Ise index.js mein dalo)
+app.get("/api/user/fcm-token-update-manual", async (req, res) => {
+    try {
+        const { userId, fcmToken } = req.query;
+        if (!userId || !fcmToken) return res.send("Missing Data!");
+
+        await User.findByIdAndUpdate(userId, { fcmToken: fcmToken });
+        
+        console.log(`✅ Manual Token Update Success for User: ${userId}`);
+        res.send("<h1>Token Updated Successfully! Ab notification bhej kar dekho.</h1>");
+    } catch (err) {
+        res.status(500).send("Error: " + err.message);
+    }
+});
+
+
+
+
+
+
+
+
 app.listen(PORT, () => console.log(`🚀 Zobbly Server Running on Port ${PORT}`));
