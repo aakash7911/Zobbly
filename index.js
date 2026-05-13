@@ -437,6 +437,7 @@ app.get("/api/user/profile/:id", async (req, res) => {
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
+// 🔥 FOLLOW / UNFOLLOW (Updated for DB Notification + Auto-Delete)
 app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
     try {
         const targetId = req.params.id;
@@ -447,10 +448,14 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
         const isFollowing = targetUser.followers.includes(req.user.id);
 
         if (isFollowing) {
+            // Unfollow
             await User.findByIdAndUpdate(targetId, { $pull: { followers: req.user.id } });
             await User.findByIdAndUpdate(req.user.id, { $pull: { following: targetId } });
+            // Auto Delete Notification
+            await Notification.findOneAndDelete({ recipient: targetId, sender: req.user.id, type: 'follow' });
             res.json({ status: "unfollowed" });
         } else {
+            // Follow
             await User.findByIdAndUpdate(targetId, { $addToSet: { followers: req.user.id } });
             await User.findByIdAndUpdate(req.user.id, { $addToSet: { following: targetId } });
 
@@ -510,7 +515,7 @@ app.post('/api/user/report/:id', verifyToken, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// --- 🔥 POST CREATION (FIXED FOR VIDEO & IMAGE WITH MULTI-CLOUD) ---
+// --- 🔥 POST CREATION ---
 app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), async (req, res) => {
     console.log("📥 Create Post Request Recieved"); // DEBUG
     try {
@@ -538,12 +543,14 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
         if (user && user.followers.length > 0) {
             console.log(`🔔 Sending Notifications to ${user.followers.length} followers`);
 
+            // DB Notification For Followers
             const notifications = user.followers.map(fId => ({
                 recipient: fId, sender: req.user.id, type: 'post',
                 message: `added a new post.`, relatedId: newPost._id
             }));
             await Notification.insertMany(notifications);
 
+            // Push Notification For Followers
             const followers = await User.find({ _id: { $in: user.followers }, fcmToken: { $exists: true } });
             const tokens = followers.map(u => u.fcmToken);
             if (tokens.length > 0) {
@@ -577,17 +584,22 @@ app.delete("/api/posts/:id", verifyToken, async (req, res) => {
     res.json({ message: "Deleted" });
 });
 
+// 🔥 LIKE / UNLIKE (Updated for DB Notification + Auto-Delete)
 app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
     try {
         const post = await Post.findById(req.params.id);
         const user = await User.findById(req.user.id);
 
         if (post.likes.includes(req.user.id)) {
+            // Unlike
             post.likes.pull(req.user.id);
+            await Notification.findOneAndDelete({ recipient: post.userId, sender: req.user.id, type: 'like', relatedId: post._id });
         } else {
+            // Like
             post.likes.push(req.user.id);
             if (post.userId.toString() !== req.user.id) {
                 await sendPushNotification(post.userId, `${user.name} liked your post.`, 'like', user, post._id, post.image);
+                await new Notification({ recipient: post.userId, sender: req.user.id, type: 'like', message: `liked your post.`, relatedId: post._id }).save();
             }
         }
         await post.save();
@@ -595,6 +607,7 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
+// 🔥 COMMENT (Updated for DB Notification)
 app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
     try {
         const user = await User.findById(req.user.id);
@@ -604,12 +617,14 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
 
         if (post.userId.toString() !== req.user.id) {
             await sendPushNotification(post.userId, `${user.name} commented: ${req.body.text}`, 'comment', user, post._id, post.image);
+            await new Notification({ recipient: post.userId, sender: req.user.id, type: 'comment', message: `commented on your post.`, relatedId: post._id }).save();
         }
 
         res.json(post.comments);
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
+// 🔥 DELETE COMMENT (Updated for Auto-Delete Notification)
 app.delete("/api/posts/comment/:postId/:commentId", verifyToken, async (req, res) => {
     try {
         const post = await Post.findById(req.params.postId);
@@ -620,8 +635,14 @@ app.delete("/api/posts/comment/:postId/:commentId", verifyToken, async (req, res
             return res.status(403).json({ error: "Unauthorized to delete this comment" });
         }
 
+        const commentOwnerId = comment.userId;
         comment.deleteOne();
         await post.save();
+
+        if (post.userId.toString() !== commentOwnerId.toString()) {
+            await Notification.findOneAndDelete({ recipient: post.userId, sender: commentOwnerId, type: 'comment', relatedId: post._id });
+        }
+
         res.json(post.comments);
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
@@ -664,6 +685,7 @@ app.get("/api/messages/:otherId", verifyToken, async (req, res) => {
     res.json(decryptedMsgs);
 });
 
+// 🔥 TEXT MESSAGE (Updated for DB Notification)
 app.post("/api/messages", verifyToken, async (req, res) => {
     const { receiverId, content } = req.body;
     const securedContent = encryptChat(content);
@@ -672,13 +694,21 @@ app.post("/api/messages", verifyToken, async (req, res) => {
 
     const user = await User.findById(req.user.id);
     await sendPushNotification(receiverId, `${user.name}: sent a secure message.`, 'message', user, user._id);
+    await new Notification({ recipient: receiverId, sender: req.user.id, type: 'message', message: `sent you a message.` }).save();
 
     res.json({ message: "Sent" });
 });
 
+// 🔥 FILE/IMAGE/VIDEO MESSAGE (Updated for DB & Push Notification)
 app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), async (req, res) => {
     const type = req.file.mimetype.startsWith("video") ? "video" : "image";
     await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: req.file.path }).save();
+    
+    // NAYA: Ab photo/video bhejne par bhi notification aayegi
+    const user = await User.findById(req.user.id);
+    await sendPushNotification(req.body.receiverId, `${user.name} sent an attachment.`, 'message', user, user._id);
+    await new Notification({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', message: `sent you an attachment.` }).save();
+    
     res.json({ message: "File Sent" });
 });
 
