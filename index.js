@@ -713,7 +713,7 @@ app.get("/api/user/fcm-token-update-manual", async (req, res) => {
 
 
 // ===================================================================
-// 🎬 ADD YOUTUBE REELS TO "zobbly.com" ACCOUNT (DIRECT MP4 METHOD)
+// 🎬 ADD YOUTUBE REELS TO "zobbly.com" ACCOUNT (100% SAFE IFRAME METHOD)
 // ===================================================================
 app.post("/api/admin/add-youtube-reel", async (req, res) => {
     try {
@@ -723,52 +723,44 @@ app.post("/api/admin/add-youtube-reel", async (req, res) => {
             return res.status(400).json({ error: "YouTube URL is required!" });
         }
 
-        // 1. Zobbly.com user ko database me dhoondo
         const zobblyUser = await User.findOne({ 
             $or: [{ username: "zobbly.com" }, { email: "zobbly.com" }, { name: "zobbly.com" }] 
         });
 
         if (!zobblyUser) {
-            return res.status(404).json({ 
-                error: "User 'zobbly.com' nahi mila! Pehle app me ek naya account banao jiska username ya email 'zobbly.com' ho." 
-            });
+            return res.status(404).json({ error: "User 'zobbly.com' nahi mila!" });
         }
 
-        // 2. YouTube se Direct MP4 URL nikalna
-        console.log(`⏳ Extracting direct MP4 link for: ${youtubeUrl}`);
-        
-        if (!ytdl.validateURL(youtubeUrl)) {
-             return res.status(400).json({ error: "Invalid YouTube URL provided!" });
+        // YouTube Link se ID nikalna
+        let videoId = "";
+        if (youtubeUrl.includes("shorts/")) {
+            videoId = youtubeUrl.split("shorts/")[1].split("?")[0];
+        } else if (youtubeUrl.includes("v=")) {
+            videoId = youtubeUrl.split("v=")[1].split("&")[0];
+        } else if (youtubeUrl.includes("youtu.be/")) {
+            videoId = youtubeUrl.split("youtu.be/")[1].split("?")[0];
+        } else {
+            videoId = youtubeUrl;
         }
 
-        const info = await ytdl.getInfo(youtubeUrl);
-        
-        // Sabse achhi quality ka video aur audio wala format choose karna
-        const format = ytdl.chooseFormat(info.formats, { quality: 'highest', filter: 'audioandvideo' });
+        // ✅ SAFE TAREQA: YouTube Embed URL taiyar karna
+        const embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&loop=1&controls=0&modestbranding=1&rel=0&showinfo=0&disablekb=1&playsinline=1`;
 
-        if (!format || !format.url) {
-            return res.status(500).json({ error: "Failed to extract MP4 URL from this video." });
-        }
-
-        const rawMp4Url = format.url;
-
-        // 3. "zobbly.com" ke naam se ek Naya Post (Reel) create karna
         const newPost = new Post({
             userId: zobblyUser._id,
             content: title || "Must Watch Zobbly Reel! 🔥",
             image: "", 
-            video: rawMp4Url, // 👈 DIRECT MP4 LINK (Frontend bina kisi change ke play karega)
-            category: "reel"  // 👈 DHYAN DEIN: Isko normal 'reel' rakha hai, taaki frontend normal video samajh ke play kare
+            video: embedUrl, 
+            category: "youtube_reel" // 👈 Frontend ko batane ke liye ki ye YouTube ki video hai
         });
 
         await newPost.save();
-        console.log(`✅ YouTube Reel (MP4) successfully added to ${zobblyUser.username}'s account!`);
-        
+        console.log(`✅ YouTube Reel successfully added!`);
         res.status(201).json({ message: "Reel added successfully!", post: newPost });
 
     } catch (error) {
         console.error("❌ Add YouTube Reel Error:", error);
-        res.status(500).json({ error: "Server Error. Is video ka MP4 nahi nikal paya." });
+        res.status(500).json({ error: "Server Error" });
     }
 });
 
