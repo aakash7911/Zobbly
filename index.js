@@ -647,9 +647,27 @@ app.delete("/api/posts/comment/:postId/:commentId", verifyToken, async (req, res
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
-app.get("/api/notifications", verifyToken, async (req, res) => {
+/*app.get("/api/notifications", verifyToken, async (req, res) => {
     const notifs = await Notification.find({ recipient: req.user.id }).populate("sender", "name photo").sort({ createdAt: -1 });
     res.json(notifs);
+});*/
+
+// 🔥 UPDATED NOTIFICATION ROUTE (No-Cache Fix)
+app.get("/api/notifications", verifyToken, async (req, res) => {
+    try {
+        // Browser ko purana data save karne se rokne ke liye strict rules
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.set('Expires', '-1');
+        res.set('Pragma', 'no-cache');
+
+        const notifs = await Notification.find({ recipient: req.user.id })
+            .populate("sender", "name photo")
+            .sort({ createdAt: -1 });
+            
+        res.json(notifs);
+    } catch (e) {
+        res.status(500).json({ error: "Error fetching notifications" });
+    }
 });
 
 app.delete('/api/notifications/:id', verifyToken, async (req, res) => {
