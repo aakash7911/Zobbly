@@ -26,6 +26,7 @@ const axios = require("axios");
 const path = require("path");
 const fs = require("fs");
 const CryptoJS = require("crypto-js"); // ADDED FOR ENCRYPTION
+const ytdl = require("ytdl-core"); // ✅ NAYA: YouTube se direct MP4 nikalne ke liye
 
 // --- CLOUDINARY SETUP ---
 const cloudinary = require('cloudinary').v2;
@@ -237,66 +238,6 @@ const messageSchema = new mongoose.Schema({
 
 const Message = mongoose.model("Message", messageSchema);
 
-
-// --- 🔥 SMART PUSH NOTIFICATION HELPER ---
-/*const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
-    console.log(`🔔 Preparing Notification for UserID: ${receiverId}`); // DEBUG
-    try {
-        const receiver = await User.findById(receiverId);
-
-        if (!receiver) {
-            console.log("❌ Notification Failed: Receiver not found in DB");
-            return;
-        }
-        if (!receiver.fcmToken) {
-            console.log(`⚠️ Notification Skipped: No FCM Token for ${receiver.name}`);
-            return;
-        }
-
-        const senderName = senderData.name || "Zobbly User";
-        let senderPhotoUrl = formatUrl(senderData.photo);
-        if (senderPhotoUrl === "") senderPhotoUrl = null;
-
-        let bigPictureUrl = postImage ? formatUrl(postImage) : senderPhotoUrl;
-        if (bigPictureUrl === "") bigPictureUrl = null;
-
-        let title = "Zobbly";
-        if (type === 'follow') title = "New Follower";
-        if (type === 'like') title = "New Like";
-        if (type === 'comment') title = "New Comment";
-        if (type === 'message') title = senderName;
-        if (type === 'post') title = `New Post from ${senderName}`;
-
-        console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
-
-        const payload = {
-            notification: { title, body: bodyText },
-            android: { notification: { icon: 'stock_ticker_update', color: '#7e22ce' } },
-            data: { type, relatedId: relatedId ? relatedId.toString() : "", click_action: "FLUTTER_NOTIFICATION_CLICK" }
-        };
-
-        if (bigPictureUrl && bigPictureUrl.startsWith("http")) {
-            payload.notification.image = bigPictureUrl;
-            payload.android = {
-                notification: {
-                    icon: 'stock_ticker_update',
-                    color: '#7e22ce',
-                    imageUrl: bigPictureUrl
-                }
-            };
-        }
-
-        const response = await admin.messaging().send({ token: receiver.fcmToken, ...payload });
-        console.log(`✅ Notification Sent Successfully! MessageID: ${response}`);
-    } catch (error) {
-        console.error("❌ Notification Sending Failed:", error);
-        if (error.code === 'messaging/registration-token-not-registered') {
-            console.log("⚠️ Token Invalid/Expired. User needs to re-login.");
-        }
-    }
-};*/
-
-
 // --- 🔥 SMART PUSH NOTIFICATION HELPER (Updated for New Android Versions) ---
 const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
     console.log(`🔔 Preparing Notification for UserID: ${receiverId}`); // DEBUG
@@ -328,15 +269,13 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
 
         console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
 
-        // ✅ SAHI PAYLOAD: Purane app ke liye notification/data rakha hai, 
-        // aur naye app ke liye 'channelId' add kar diya hai.
         const payload = {
             notification: { title, body: bodyText },
             android: { 
                 notification: { 
                     icon: 'stock_ticker_update', 
                     color: '#7e22ce',
-                    channelId: 'zobbly_notification_channel' // 👈 Ye naye app ke liye zaroori hai
+                    channelId: 'zobbly_notification_channel'
                 } 
             },
             data: { type, relatedId: relatedId ? relatedId.toString() : "", click_action: "FLUTTER_NOTIFICATION_CLICK" }
@@ -347,7 +286,6 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
             payload.android.notification.imageUrl = bigPictureUrl; // Android specific image
         }
 
-        // Final Send
         const response = await admin.messaging().send({ token: receiver.fcmToken, ...payload });
         console.log(`✅ Notification Sent Successfully! MessageID: ${response}`);
     } catch (error) {
@@ -490,7 +428,6 @@ app.post("/api/reset-password", async (req, res) => {
 app.get("/api/user/profile/:id", async (req, res) => {
     try {
         const user = await User.findById(req.params.id).select("-password -otp");
-        // ✅ FIX 1 YAHAN LAGA HAI (populate "comments.userId")
         const posts = await Post.find({ userId: req.params.id })
             .populate("userId", "name photo")
             .populate("comments.userId", "name photo username")
@@ -517,7 +454,6 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
             await User.findByIdAndUpdate(targetId, { $addToSet: { followers: req.user.id } });
             await User.findByIdAndUpdate(req.user.id, { $addToSet: { following: targetId } });
 
-            // Notification
             await new Notification({ recipient: targetId, sender: req.user.id, type: 'follow', message: `started following you.` }).save();
             await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
 
@@ -538,7 +474,6 @@ app.put("/api/user/update", verifyToken, async (req, res) => {
     try { await User.findByIdAndUpdate(req.user.id, req.body); res.json({ message: "Updated" }); } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
-// 🔥 Changed to use getUploadMiddleware for Multi-Cloudinary
 app.post("/api/user/upload-photo", verifyToken, getUploadMiddleware("photo"), async (req, res) => {
     if (!req.file) return res.status(400).json({ error: "No file" });
     const url = req.file.path;
@@ -586,7 +521,6 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
         }
 
         const fileUrl = req.file ? req.file.path : "";
-        // Check if uploaded file is video
         const isVideo = req.file ? req.file.mimetype.startsWith('video') : false;
 
         const newPost = new Post({
@@ -600,7 +534,6 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
         await newPost.save();
         console.log("✅ Post Saved to DB. ID:", newPost._id);
 
-        // Notify followers
         const user = await User.findById(req.user.id);
         if (user && user.followers.length > 0) {
             console.log(`🔔 Sending Notifications to ${user.followers.length} followers`);
@@ -611,7 +544,6 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
             }));
             await Notification.insertMany(notifications);
 
-            // Push Notif to all followers (simplified)
             const followers = await User.find({ _id: { $in: user.followers }, fcmToken: { $exists: true } });
             const tokens = followers.map(u => u.fcmToken);
             if (tokens.length > 0) {
@@ -632,7 +564,6 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
 app.get("/api/posts", verifyToken, async (req, res) => {
     try {
         const currentUser = await User.findById(req.user.id);
-        // ✅ FIX 2 YAHAN LAGA HAI (populate "comments.userId")
         const posts = await Post.find({ userId: { $nin: currentUser.blockedUsers } })
             .populate("userId", "name photo username country")
             .populate("comments.userId", "name photo username")
@@ -655,7 +586,6 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
             post.likes.pull(req.user.id);
         } else {
             post.likes.push(req.user.id);
-            // NOTIFICATION FOR LIKE
             if (post.userId.toString() !== req.user.id) {
                 await sendPushNotification(post.userId, `${user.name} liked your post.`, 'like', user, post._id, post.image);
             }
@@ -672,7 +602,6 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
         post.comments.push({ userId: user._id, userName: user.name, text: req.body.text });
         await post.save();
 
-        // NOTIFICATION FOR COMMENT
         if (post.userId.toString() !== req.user.id) {
             await sendPushNotification(post.userId, `${user.name} commented: ${req.body.text}`, 'comment', user, post._id, post.image);
         }
@@ -687,7 +616,6 @@ app.delete("/api/posts/comment/:postId/:commentId", verifyToken, async (req, res
         const comment = post.comments.id(req.params.commentId);
         if(!comment) return res.status(404).json({error: "Comment not found"});
 
-        // ✅ FIX 3 YAHAN LAGA HAI (Security check for comment deletion)
         if (post.userId.toString() !== req.user.id && comment.userId.toString() !== req.user.id) {
             return res.status(403).json({ error: "Unauthorized to delete this comment" });
         }
@@ -722,7 +650,6 @@ app.get("/api/chat/conversations", verifyToken, async (req, res) => {
 app.get("/api/messages/:otherId", verifyToken, async (req, res) => {
     const msgs = await Message.find({ $or: [{ senderId: req.user.id, receiverId: req.params.otherId }, { senderId: req.params.otherId, receiverId: req.user.id }] }).sort({ timestamp: 1 });
 
-    // Yahan par hum message bhejte time usko wapas NORMAL TEXT (Decrypt) kar rahe hain
     const decryptedMsgs = msgs.map(msg => {
         let cleanContent = msg.content;
         if (msg.type === 'text') {
@@ -739,20 +666,16 @@ app.get("/api/messages/:otherId", verifyToken, async (req, res) => {
 
 app.post("/api/messages", verifyToken, async (req, res) => {
     const { receiverId, content } = req.body;
-
-    // DB me message save karne se pehle use ENCRYPT (Lock) kar do
     const securedContent = encryptChat(content);
 
     await new Message({ senderId: req.user.id, receiverId, content: securedContent }).save();
 
-    // NOTIFICATION FOR MESSAGE (Notification me plain text mat bhejo for high security, but for now sending generic msg)
     const user = await User.findById(req.user.id);
     await sendPushNotification(receiverId, `${user.name}: sent a secure message.`, 'message', user, user._id);
 
     res.json({ message: "Sent" });
 });
 
-// 🔥 Changed to use getUploadMiddleware for Multi-Cloudinary
 app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), async (req, res) => {
     const type = req.file.mimetype.startsWith("video") ? "video" : "image";
     await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: req.file.path }).save();
@@ -762,7 +685,7 @@ app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), a
 app.delete("/api/messages/:id", verifyToken, async (req, res) => { await Message.findByIdAndDelete(req.params.id); res.json({ message: "Deleted" }); });
 app.delete("/api/messages/clear/:otherId", verifyToken, async (req, res) => { await Message.deleteMany({ $or: [{ senderId: req.user.id, receiverId: req.params.otherId }, { senderId: req.params.otherId, receiverId: req.user.id }] }); res.json({ message: "Cleared" }); });
 
-// --- JOBS & CLEANUP (Keeping your exact logic) ---
+// --- JOBS & CLEANUP ---
 app.get("/api/jobs/mantiks", async (req, res) => { try { const r = await axios.get('https://jsearch.p.rapidapi.com/search', { params: { query: `${req.query.what} in India` }, headers: { 'X-RapidAPI-Key': process.env.RAPID_API_KEY, 'X-RapidAPI-Host': 'jsearch.p.rapidapi.com' } }); res.json({ source: "JSearch", data: r.data.data }); } catch (err) { res.json({ data: [] }); } });
 app.get("/api/jobs/google", async (req, res) => { try { const r = await axios.get(`https://serpapi.com/search.json?engine=google_jobs&q=${req.query.q}&location=${req.query.location}&api_key=${process.env.SERP_API_KEY}`); res.json({ source: "Google", data: r.data.jobs_results }); } catch (err) { res.status(500).json({ error: "Error" }); } });
 
@@ -773,7 +696,7 @@ app.get("/api/admin/cleanup-database", async (req, res) => {
     res.json({ message: "Cleanup Done" });
 });
 
-// Manual Token Update Route (Ise index.js mein dalo)
+// Manual Token Update Route 
 app.get("/api/user/fcm-token-update-manual", async (req, res) => {
     try {
         const { userId, fcmToken } = req.query;
@@ -789,10 +712,65 @@ app.get("/api/user/fcm-token-update-manual", async (req, res) => {
 });
 
 
+// ===================================================================
+// 🎬 ADD YOUTUBE REELS TO "zobbly.com" ACCOUNT (DIRECT MP4 METHOD)
+// ===================================================================
+app.post("/api/admin/add-youtube-reel", async (req, res) => {
+    try {
+        const { youtubeUrl, title } = req.body;
 
+        if (!youtubeUrl) {
+            return res.status(400).json({ error: "YouTube URL is required!" });
+        }
 
+        // 1. Zobbly.com user ko database me dhoondo
+        const zobblyUser = await User.findOne({ 
+            $or: [{ username: "zobbly.com" }, { email: "zobbly.com" }, { name: "zobbly.com" }] 
+        });
 
+        if (!zobblyUser) {
+            return res.status(404).json({ 
+                error: "User 'zobbly.com' nahi mila! Pehle app me ek naya account banao jiska username ya email 'zobbly.com' ho." 
+            });
+        }
 
+        // 2. YouTube se Direct MP4 URL nikalna
+        console.log(`⏳ Extracting direct MP4 link for: ${youtubeUrl}`);
+        
+        if (!ytdl.validateURL(youtubeUrl)) {
+             return res.status(400).json({ error: "Invalid YouTube URL provided!" });
+        }
+
+        const info = await ytdl.getInfo(youtubeUrl);
+        
+        // Sabse achhi quality ka video aur audio wala format choose karna
+        const format = ytdl.chooseFormat(info.formats, { quality: 'highest', filter: 'audioandvideo' });
+
+        if (!format || !format.url) {
+            return res.status(500).json({ error: "Failed to extract MP4 URL from this video." });
+        }
+
+        const rawMp4Url = format.url;
+
+        // 3. "zobbly.com" ke naam se ek Naya Post (Reel) create karna
+        const newPost = new Post({
+            userId: zobblyUser._id,
+            content: title || "Must Watch Zobbly Reel! 🔥",
+            image: "", 
+            video: rawMp4Url, // 👈 DIRECT MP4 LINK (Frontend bina kisi change ke play karega)
+            category: "reel"  // 👈 DHYAN DEIN: Isko normal 'reel' rakha hai, taaki frontend normal video samajh ke play kare
+        });
+
+        await newPost.save();
+        console.log(`✅ YouTube Reel (MP4) successfully added to ${zobblyUser.username}'s account!`);
+        
+        res.status(201).json({ message: "Reel added successfully!", post: newPost });
+
+    } catch (error) {
+        console.error("❌ Add YouTube Reel Error:", error);
+        res.status(500).json({ error: "Server Error. Is video ka MP4 nahi nikal paya." });
+    }
+});
 
 
 app.listen(PORT, () => console.log(`🚀 Zobbly Server Running on Port ${PORT}`));
