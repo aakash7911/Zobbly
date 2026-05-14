@@ -275,7 +275,7 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
                 notification: { 
                     icon: 'stock_ticker_update', 
                     color: '#7e22ce',
-                    channelId: 'zobbly_default_channel',
+                    channelId: 'zobbly_alert_channel',
                     sound: 'default', 
                     defaultSound: true,
                     defaultVibrateTimings: true,
