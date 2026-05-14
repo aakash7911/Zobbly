@@ -269,13 +269,17 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
 
         console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
 
-        const payload = {
+       const payload = {
             notification: { title, body: bodyText },
             android: { 
                 notification: { 
                     icon: 'stock_ticker_update', 
                     color: '#7e22ce',
-                    channelId: 'zobbly_notification_channel'
+                    channelId: 'zobbly_default_channel',
+                    sound: 'default', 
+                    defaultSound: true,
+                    defaultVibrateTimings: true,
+                    notificationCount: 1
                 } 
             },
             data: { type, relatedId: relatedId ? relatedId.toString() : "", click_action: "FLUTTER_NOTIFICATION_CLICK" }
