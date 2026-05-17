@@ -689,6 +689,12 @@ app.get("/api/chat/conversations", verifyToken, async (req, res) => {
         const other = msg.senderId._id.toString() === req.user.id ? msg.receiverId : msg.senderId;
         if (other && !usersMap.has(other._id.toString())) usersMap.set(other._id.toString(), { _id: other._id, name: other.name, photo: other.photo });
     });
+    
+    // 🔥 CACHE FIX: Android ko list save karne se rokne ke liye
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Expires', '-1');
+    res.set('Pragma', 'no-cache');
+    
     res.json(Array.from(usersMap.values()));
 });
 
@@ -715,6 +721,10 @@ app.get("/api/messages/:otherId", verifyToken, async (req, res) => {
         };
     });
 
+    // 🔥 CACHE FIX: Android ko order, purani chat save na kare
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Expires', '-1');
+    res.set('Pragma', 'no-cache');
     res.json(decryptedMsgs);
 });
 
@@ -729,6 +739,10 @@ app.post("/api/messages", verifyToken, async (req, res) => {
     await sendPushNotification(receiverId, `${user.name}: sent a secure message.`, 'message', user, user._id);
     await new Notification({ recipient: receiverId, sender: req.user.id, type: 'message', message: `sent you a message.` }).save();
 
+    // 🔥 CACHE FIX
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Expires', '-1');
+    res.set('Pragma', 'no-cache');
     res.json({ message: "Sent" });
 });
 
@@ -748,12 +762,32 @@ app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), a
     await sendPushNotification(req.body.receiverId, `${user.name} sent an attachment.`, 'message', user, user._id);
     await new Notification({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', message: `sent you an attachment.` }).save();
     
+    // 🔥 CACHE FIX
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Expires', '-1');
+    res.set('Pragma', 'no-cache');
     res.json({ message: "File Sent" });
 });
 
-app.delete("/api/messages/:id", verifyToken, async (req, res) => { await Message.findByIdAndDelete(req.params.id); res.json({ message: "Deleted" }); });
-app.delete("/api/messages/clear/:otherId", verifyToken, async (req, res) => { await Message.deleteMany({ $or: [{ senderId: req.user.id, receiverId: req.params.otherId }, { senderId: req.params.otherId, receiverId: req.user.id }] }); res.json({ message: "Cleared" }); });
+app.delete("/api/messages/:id", verifyToken, async (req, res) => { 
+    await Message.findByIdAndDelete(req.params.id); 
+    
+    // 🔥 CACHE FIX
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Expires', '-1');
+    res.set('Pragma', 'no-cache');
+    res.json({ message: "Deleted" }); 
+});
 
+app.delete("/api/messages/clear/:otherId", verifyToken, async (req, res) => { 
+    await Message.deleteMany({ $or: [{ senderId: req.user.id, receiverId: req.params.otherId }, { senderId: req.params.otherId, receiverId: req.user.id }] }); 
+    
+    // 🔥 CACHE FIX
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Expires', '-1');
+    res.set('Pragma', 'no-cache');
+    res.json({ message: "Cleared" }); 
+});
 // --- JOBS & CLEANUP ---
 app.get("/api/jobs/mantiks", async (req, res) => { try { const r = await axios.get('https://jsearch.p.rapidapi.com/search', { params: { query: `${req.query.what} in India` }, headers: { 'X-RapidAPI-Key': process.env.RAPID_API_KEY, 'X-RapidAPI-Host': 'jsearch.p.rapidapi.com' } }); res.json({ source: "JSearch", data: r.data.data }); } catch (err) { res.json({ data: [] }); } });
 app.get("/api/jobs/google", async (req, res) => { try { const r = await axios.get(`https://serpapi.com/search.json?engine=google_jobs&q=${req.query.q}&location=${req.query.location}&api_key=${process.env.SERP_API_KEY}`); res.json({ source: "Google", data: r.data.jobs_results }); } catch (err) { res.status(500).json({ error: "Error" }); } });
