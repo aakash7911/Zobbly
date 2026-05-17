@@ -38,14 +38,21 @@ const PORT = process.env.PORT || 5000;
 // Base Route
 app.get('/', (req, res) => {
     console.log("🔍 Health Check Ping Recieved");
-    res.send("Hello! Server is Running (Zobbly Ultimate v4 - Secure & Multi-Cloud)");
+    res.send("Hello! Server is Running (Zobbly Ultimate v5 - Production Verified & Secure)");
 });
 
 // ===================================================================
 // 🔐 ZOBBLY HEAVY ENCRYPTION / DECRYPTION LOGIC (Backend Side)
 // ===================================================================
-const CHAT_SECRET = process.env.CHAT_SECRET || "ZobblyChat_SecretKey_123";
-const MAGIC_WORD = process.env.MAGIC_WORD || "ZOBBLY_SECURE_AKASH";
+const CHAT_SECRET = process.env.CHAT_SECRET;
+const MAGIC_WORD = process.env.MAGIC_WORD;
+
+// 🔥 SECURITY REINFORCEMENT: Fallback completely removed to prevent unencrypted leaks
+if (!CHAT_SECRET || !MAGIC_WORD) {
+    console.error("❌ CRITICAL SECURITY ERROR: CHAT_SECRET or MAGIC_WORD is missing in .env!");
+    console.error("⚠️ Force closing server to shield the database environment.");
+    process.exit(1);
+}
 
 function encryptChat(msg) {
     if (!msg) return msg;
@@ -53,9 +60,9 @@ function encryptChat(msg) {
     let mid = Math.floor(cipher.length / 2);
     let finalCipher = cipher.slice(0, mid) + MAGIC_WORD + cipher.slice(mid);
 
-    console.log(`\n🔐 [ENCRYPTING MESSAGE]`);
+    console.log(`\n🔐 [ENCRYPTING DATA]`);
     console.log(`📄 Original: "${msg}"`);
-    console.log(`🔒 Encrypted: "${finalCipher}"`);
+    console.log(`🔒 Encrypted String: "${finalCipher}"`);
 
     return finalCipher;
 }
@@ -69,7 +76,7 @@ function decryptChat(cipherText) {
         let bytes = CryptoJS.AES.decrypt(cleanCipher, CHAT_SECRET);
         let originalText = bytes.toString(CryptoJS.enc.Utf8);
 
-        console.log(`\n🔓 [DECRYPTING MESSAGE]`);
+        console.log(`\n🔓 [DECRYPTING DATA]`);
         console.log(`🔒 Encrypted: "${cipherText}"`);
         console.log(`📄 Decrypted: "${originalText}"`);
 
@@ -651,11 +658,6 @@ app.delete("/api/posts/comment/:postId/:commentId", verifyToken, async (req, res
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
-/*app.get("/api/notifications", verifyToken, async (req, res) => {
-    const notifs = await Notification.find({ recipient: req.user.id }).populate("sender", "name photo").sort({ createdAt: -1 });
-    res.json(notifs);
-});*/
-
 // 🔥 UPDATED NOTIFICATION ROUTE (No-Cache Fix)
 app.get("/api/notifications", verifyToken, async (req, res) => {
     try {
@@ -685,7 +687,7 @@ app.get("/api/chat/conversations", verifyToken, async (req, res) => {
     const usersMap = new Map();
     messages.forEach(msg => {
         const other = msg.senderId._id.toString() === req.user.id ? msg.receiverId : msg.senderId;
-        if (!usersMap.has(other._id.toString())) usersMap.set(other._id.toString(), { _id: other._id, name: other.name, photo: other.photo });
+        if (other && !usersMap.has(other._id.toString())) usersMap.set(other._id.toString(), { _id: other._id, name: other.name, photo: other.photo });
     });
     res.json(Array.from(usersMap.values()));
 });
@@ -695,12 +697,21 @@ app.get("/api/messages/:otherId", verifyToken, async (req, res) => {
 
     const decryptedMsgs = msgs.map(msg => {
         let cleanContent = msg.content;
+        let cleanFileUrl = msg.fileUrl;
+        
+        // Text message decryption
         if (msg.type === 'text') {
             cleanContent = decryptChat(msg.content);
         }
+        
+        // 🔥 PRODUCTION PATCH: Media Link Auto-Decryption for Frontend Compatibility
+        if ((msg.type === 'image' || msg.type === 'video') && msg.fileUrl) {
+            cleanFileUrl = decryptChat(msg.fileUrl);
+        }
+        
         return {
             _id: msg._id, senderId: msg.senderId, receiverId: msg.receiverId,
-            content: cleanContent, type: msg.type, fileUrl: msg.fileUrl, createdAt: msg.createdAt
+            content: cleanContent, type: msg.type, fileUrl: cleanFileUrl, createdAt: msg.createdAt
         };
     });
 
@@ -721,12 +732,18 @@ app.post("/api/messages", verifyToken, async (req, res) => {
     res.json({ message: "Sent" });
 });
 
-// 🔥 FILE/IMAGE/VIDEO MESSAGE (Updated for DB & Push Notification)
+// 🔥 FILE/IMAGE/VIDEO MESSAGE (Upgraded with Encrypted DB Link Protection)
 app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), async (req, res) => {
-    const type = req.file.mimetype.startsWith("video") ? "video" : "image";
-    await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: req.file.path }).save();
+    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
     
-    // NAYA: Ab photo/video bhejne par bhi notification aayegi
+    const type = req.file.mimetype.startsWith("video") ? "video" : "image";
+    
+    // 🔥 PRODUCTION PATCH: Cloudinary raw path secured via AES-Obfuscation before hitting MongoDB
+    const securedFileUrl = encryptChat(req.file.path);
+    
+    await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: securedFileUrl }).save();
+    
+    // Notification logic intact
     const user = await User.findById(req.user.id);
     await sendPushNotification(req.body.receiverId, `${user.name} sent an attachment.`, 'message', user, user._id);
     await new Notification({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', message: `sent you an attachment.` }).save();
