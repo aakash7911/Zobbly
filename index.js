@@ -583,23 +583,33 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
 app.get("/api/posts", verifyToken, async (req, res) => {
     try {
         const currentUser = await User.findById(req.user.id);
-        const posts = await Post.find({ userId: { $nin: currentUser.blockedUsers } })
-            .populate("userId", "name photo username country")
-            .populate("comments.userId", "name photo username")
-            .sort({ createdAt: -1 });
+        
+        // Agar frontend sirf reels mang raha hai (Performance Layer)
+        const isReelsRequest = req.query.category === 'reel' || req.query.type === 'reels';
 
-        // 🔥 PERFORMANCE PATCH: Agar category reel ya youtube_reel hai to parameters backend se hi bypass honge
+        let query = Post.find({ userId: { $nin: currentUser.blockedUsers } });
+
+        if (isReelsRequest) {
+            // Reels ke liye heavy arrays ko skip karke query fast karein
+            query = query.select("-comments"); 
+        } else {
+            query = query.populate("comments.userId", "name photo username");
+        }
+
+        const posts = await query.populate("userId", "name photo username country").sort({ createdAt: -1 });
+
         const optimizedPosts = posts.map(post => {
-            if (post.category === 'youtube_reel' && post.video && post.video.includes('youtube.com/embed/')) {
-                // Check parameters block, if absent inject speed configurations directly
+            if ((post.category === 'youtube_reel' || post.category === 'reel') && post.video && post.video.includes('youtube.com/embed/')) {
                 if (!post.video.includes('enablejsapi=1')) {
                     const separator = post.video.includes('?') ? '&' : '?';
-                    post.video = `${post.video}${separator}autoplay=1&mute=1&controls=0&modestbranding=1&rel=0&showinfo=0&iv_load_policy=3&disablekb=1&playsinline=1&enablejsapi=1&preload=auto`;
+                    // 🔥 ULTRA FAST BUFFER LAYER: parameters ko thoda low resolution par force kiya taaki turant play ho
+                    post.video = `${post.video}${separator}autoplay=1&mute=1&controls=0&modestbranding=1&rel=0&showinfo=0&iv_load_policy=3&disablekb=1&playsinline=1&enablejsapi=1&preload=auto&vq=medium`;
                 }
             }
             return post;
         });
 
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
         res.json(optimizedPosts);
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
