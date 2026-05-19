@@ -49,7 +49,7 @@ const MAGIC_WORD = process.env.MAGIC_WORD;
 
 // 🔥 SECURITY REINFORCEMENT: Fallback completely removed to prevent unencrypted leaks
 if (!CHAT_SECRET || !MAGIC_WORD) {
-    console.error("❌ CRITICAL SECURITY ERROR: CHAT_SECRET or MAGIC_WORD is missing in .env file!");
+    console.error("❌ CRITICAL SECURITY ERROR: CHAT_SECRET or MAGIC_WORD is missing in .env!");
     console.error("⚠️ Force closing server to shield the database environment.");
     process.exit(1);
 }
@@ -276,7 +276,7 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
 
         console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
 
-        const payload = {
+       const payload = {
             notification: { title, body: bodyText },
             android: { 
                 notification: { 
@@ -579,38 +579,14 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
     }
 });
 
-// 🔥 UPGRADED ROUTE FOR HIGH-SPEED STREAMING PARAMETERS INTERPOLATION
 app.get("/api/posts", verifyToken, async (req, res) => {
     try {
         const currentUser = await User.findById(req.user.id);
-        
-        // Agar frontend sirf reels mang raha hai (Performance Layer)
-        const isReelsRequest = req.query.category === 'reel' || req.query.type === 'reels';
-
-        let query = Post.find({ userId: { $nin: currentUser.blockedUsers } });
-
-        if (isReelsRequest) {
-            // Reels ke liye heavy arrays ko skip karke query fast karein
-            query = query.select("-comments"); 
-        } else {
-            query = query.populate("comments.userId", "name photo username");
-        }
-
-        const posts = await query.populate("userId", "name photo username country").sort({ createdAt: -1 });
-
-        const optimizedPosts = posts.map(post => {
-            if ((post.category === 'youtube_reel' || post.category === 'reel') && post.video && post.video.includes('youtube.com/embed/')) {
-                if (!post.video.includes('enablejsapi=1')) {
-                    const separator = post.video.includes('?') ? '&' : '?';
-                    // 🔥 ULTRA FAST BUFFER LAYER: parameters ko thoda low resolution par force kiya taaki turant play ho
-                    post.video = `${post.video}${separator}autoplay=1&mute=1&controls=0&modestbranding=1&rel=0&showinfo=0&iv_load_policy=3&disablekb=1&playsinline=1&enablejsapi=1&preload=auto&vq=medium`;
-                }
-            }
-            return post;
-        });
-
-        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-        res.json(optimizedPosts);
+        const posts = await Post.find({ userId: { $nin: currentUser.blockedUsers } })
+            .populate("userId", "name photo username country")
+            .populate("comments.userId", "name photo username")
+            .sort({ createdAt: -1 });
+        res.json(posts);
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
@@ -812,7 +788,6 @@ app.delete("/api/messages/clear/:otherId", verifyToken, async (req, res) => {
     res.set('Pragma', 'no-cache');
     res.json({ message: "Cleared" }); 
 });
-
 // --- JOBS & CLEANUP ---
 app.get("/api/jobs/mantiks", async (req, res) => { try { const r = await axios.get('https://jsearch.p.rapidapi.com/search', { params: { query: `${req.query.what} in India` }, headers: { 'X-RapidAPI-Key': process.env.RAPID_API_KEY, 'X-RapidAPI-Host': 'jsearch.p.rapidapi.com' } }); res.json({ source: "JSearch", data: r.data.data }); } catch (err) { res.json({ data: [] }); } });
 app.get("/api/jobs/google", async (req, res) => { try { const r = await axios.get(`https://serpapi.com/search.json?engine=google_jobs&q=${req.query.q}&location=${req.query.location}&api_key=${process.env.SERP_API_KEY}`); res.json({ source: "Google", data: r.data.jobs_results }); } catch (err) { res.status(500).json({ error: "Error" }); } });
@@ -871,8 +846,8 @@ app.post("/api/admin/add-youtube-reel", async (req, res) => {
             videoId = youtubeUrl;
         }
 
-        // ✅ SPEED PATCH: Backend par hi military parameters attach kar diye hain taaki frontend bina chhede superfast chale
-        const embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=0&modestbranding=1&rel=0&showinfo=0&iv_load_policy=3&disablekb=1&playsinline=1&enablejsapi=1&preload=auto`;
+        // ✅ SAFE TAREQA: YouTube Embed URL taiyar karna
+        const embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&loop=1&controls=0&modestbranding=1&rel=0&showinfo=0&disablekb=1&playsinline=1`;
 
         const newPost = new Post({
             userId: zobblyUser._id,
@@ -883,7 +858,7 @@ app.post("/api/admin/add-youtube-reel", async (req, res) => {
         });
 
         await newPost.save();
-        console.log(`✅ YouTube Reel successfully added with hardware acceleration hooks!`);
+        console.log(`✅ YouTube Reel successfully added!`);
         res.status(201).json({ message: "Reel added successfully!", post: newPost });
 
     } catch (error) {
