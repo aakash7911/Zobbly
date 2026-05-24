@@ -276,7 +276,7 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
 
         console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
 
-       const payload = {
+        const payload = {
             notification: { title, body: bodyText },
             android: { 
                 notification: { 
@@ -579,6 +579,7 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
     }
 });
 
+// 🔥 GET POSTS (Optimized with Youtube-to-MP4 Native Conversion)
 app.get("/api/posts", verifyToken, async (req, res) => {
     try {
         const currentUser = await User.findById(req.user.id);
@@ -586,7 +587,29 @@ app.get("/api/posts", verifyToken, async (req, res) => {
             .populate("userId", "name photo username country")
             .populate("comments.userId", "name photo username")
             .sort({ createdAt: -1 });
-        res.json(posts);
+
+        // 🔥 MAGIC PATCH: Saari YouTube videos ko native MP4 link me convert karna
+        const optimizedPosts = posts.map(post => {
+            if (post.video && post.video.includes('youtube.com')) {
+                let vidId = "";
+                if (post.video.includes("embed/")) {
+                    vidId = post.video.split("embed/")[1].split("?")[0];
+                } else if (post.video.includes("watch?v=")) {
+                    vidId = post.video.split("watch?v=")[1].split("&")[0];
+                }
+                
+                if (vidId) {
+                    // Yahan hum apna naya streaming link laga rahe hain
+                    post.video = `https://zobbly.onrender.com/api/play/yt/${vidId}`;
+                    // Category ko 'reel' set kar rahe hain taaki frontend ise Cloudinary wali MP4 mane!
+                    post.category = 'reel'; 
+                }
+            }
+            return post;
+        });
+
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.json(optimizedPosts);
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
@@ -846,19 +869,19 @@ app.post("/api/admin/add-youtube-reel", async (req, res) => {
             videoId = youtubeUrl;
         }
 
-        // ✅ SAFE TAREQA: YouTube Embed URL taiyar karna
-        const embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&loop=1&controls=0&modestbranding=1&rel=0&showinfo=0&disablekb=1&playsinline=1`;
+        // ✅ NAYA LINK: Iframe ki jagah direct MP4 stream link assign kar diya gaya hai
+        const directMp4Url = `https://zobbly.onrender.com/api/play/yt/${videoId}`;
 
         const newPost = new Post({
             userId: zobblyUser._id,
             content: title || "Must Watch Zobbly Reel! 🔥",
             image: "", 
-            video: embedUrl, 
-            category: "youtube_reel" // 👈 Frontend ko batane ke liye ki ye YouTube ki video hai
+            video: directMp4Url, 
+            category: "reel" // 👈 Ise 'reel' kar diya gaya hai taaki Cloudinary MP4 mode chalu ho jaye
         });
 
         await newPost.save();
-        console.log(`✅ YouTube Reel successfully added!`);
+        console.log(`✅ YouTube Reel successfully added as native MP4 proxy stream!`);
         res.status(201).json({ message: "Reel added successfully!", post: newPost });
 
     } catch (error) {
@@ -867,5 +890,24 @@ app.post("/api/admin/add-youtube-reel", async (req, res) => {
     }
 });
 
+// ===================================================================
+// 🚀 SUPERFAST YOUTUBE TO NATIVE MP4 STREAMING PROXY
+// ===================================================================
+app.get("/api/play/yt/:videoId", (req, res) => {
+    try {
+        const videoId = req.params.videoId;
+        const url = `https://www.youtube.com/watch?v=${videoId}`;
+        
+        // Browser ko batayenge ki ye ek MP4 video stream hai
+        res.header("Content-Type", "video/mp4");
+        
+        // YouTube se direct stream frontend ko pipe karna
+        ytdl(url, { filter: 'audioandvideo' }).pipe(res);
+        
+    } catch (error) {
+        console.error("❌ Streaming error:", error);
+        res.status(500).send("Error streaming video");
+    }
+});
 
 app.listen(PORT, () => console.log(`🚀 Zobbly Server Running on Port ${PORT}`));
