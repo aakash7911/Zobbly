@@ -45,48 +45,7 @@ app.get('/', (req, res) => {
 // ===================================================================
 // 🔐 ZOBBLY HEAVY ENCRYPTION / DECRYPTION LOGIC (Backend Side)
 // ===================================================================
-const CHAT_SECRET = process.env.CHAT_SECRET;
-const MAGIC_WORD = process.env.MAGIC_WORD;
-
-// 🔥 SECURITY REINFORCEMENT: Fallback completely removed to prevent unencrypted leaks
-if (!CHAT_SECRET || !MAGIC_WORD) {
-    console.error("❌ CRITICAL SECURITY ERROR: CHAT_SECRET or MAGIC_WORD is missing in .env!");
-    console.error("⚠️ Force closing server to shield the database environment.");
-    process.exit(1);
-}
-
-function encryptChat(msg) {
-    if (!msg) return msg;
-    let cipher = CryptoJS.AES.encrypt(msg, CHAT_SECRET).toString();
-    let mid = Math.floor(cipher.length / 2);
-    let finalCipher = cipher.slice(0, mid) + MAGIC_WORD + cipher.slice(mid);
-
-    console.log(`\n🔐 [ENCRYPTING DATA]`);
-    console.log(`📄 Original: "${msg}"`);
-    console.log(`🔒 Encrypted String: "${finalCipher}"`);
-
-    return finalCipher;
-}
-
-function decryptChat(cipherText) {
-    try {
-        if (!cipherText || typeof cipherText !== 'string' || !cipherText.includes(MAGIC_WORD)) {
-            return cipherText;
-        }
-        let cleanCipher = cipherText.split(MAGIC_WORD).join("");
-        let bytes = CryptoJS.AES.decrypt(cleanCipher, CHAT_SECRET);
-        let originalText = bytes.toString(CryptoJS.enc.Utf8);
-
-        console.log(`\n🔓 [DECRYPTING DATA]`);
-        console.log(`🔒 Encrypted: "${cipherText}"`);
-        console.log(`📄 Decrypted: "${originalText}"`);
-
-        return originalText ? originalText : "🔒 [Secure Zobbly Message]";
-    } catch (e) {
-        console.error("❌ Decryption failed! Hacker alert?", e.message);
-        return "🔒 [Encrypted Message]";
-    }
-}
+const { encryptChat, decryptChat } = require('./encryption.js');
 // ===================================================================
 
 // ===================================================================
@@ -349,7 +308,7 @@ app.post("/api/register", async (req, res) => {
         }
 
         const hash = await bcrypt.hash(password, 10);
-        await new User({ name, email, password: hash, username: finalUsername, country, language }).save();
+        await new User({ name: encryptChat(name), email, password: hash, username: finalUsername, country: encryptChat(country), language }).save();
         await Otp.deleteOne({ email });
         console.log("✅ User Registered Successfully:", email);
         res.json({ message: "Registered Successfully" });
@@ -370,8 +329,8 @@ app.post("/api/login", async (req, res) => {
             return res.status(400).json({ error: "Invalid Credentials" });
         }
         const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET);
-        console.log("✅ Login Success:", user.name);
-        res.json({ token, user: { _id: user._id, name: user.name, username: user.username, email: user.email, photo: user.photo, country: user.country, blockedUsers: user.blockedUsers } });
+        console.log("✅ Login Success:", decryptChat(user.name));
+        res.json({ token, user: { _id: user._id, name: decryptChat(user.name), username: user.username, email: user.email, photo: user.photo, country: decryptChat(user.country), blockedUsers: user.blockedUsers } });
     } catch (err) {
         console.error("❌ Login Error:", err);
         res.status(500).json({ error: "Server Error" });
@@ -440,12 +399,29 @@ app.post("/api/reset-password", async (req, res) => {
 // --- USER & PROFILE ROUTES ---
 app.get("/api/user/profile/:id", async (req, res) => {
     try {
-        const user = await User.findById(req.params.id).select("-password -otp");
+        const user = await User.findById(req.params.id).select("-password -otp").lean();
+        if (!user) return res.status(404).json({ error: "User not found" });
+        user.name = decryptChat(user.name);
+        user.headline = decryptChat(user.headline);
+        user.country = decryptChat(user.country);
+
         const posts = await Post.find({ userId: req.params.id })
             .populate("userId", "name photo")
             .populate("comments.userId", "name photo username")
-            .sort({ createdAt: -1 });
-        if (!user) return res.status(404).json({ error: "User not found" });
+            .sort({ createdAt: -1 })
+            .lean();
+
+        posts.forEach(p => {
+            if (p.content) p.content = decryptChat(p.content);
+            if (p.userId && p.userId.name) p.userId.name = decryptChat(p.userId.name);
+            if (p.comments) {
+                p.comments.forEach(c => {
+                    if (c.text) c.text = decryptChat(c.text);
+                    if (c.userId && c.userId.name) c.userId.name = decryptChat(c.userId.name);
+                });
+            }
+        });
+
         res.json({ user, posts });
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
@@ -489,7 +465,13 @@ app.get("/api/user/following/:id", verifyToken, async (req, res) => {
 });
 
 app.put("/api/user/update", verifyToken, async (req, res) => {
-    try { await User.findByIdAndUpdate(req.user.id, req.body); res.json({ message: "Updated" }); } catch (e) { res.status(500).json({ error: "Error" }); }
+    try {
+        const updateData = { ...req.body };
+        if (updateData.name) updateData.name = encryptChat(updateData.name);
+        if (updateData.headline) updateData.headline = encryptChat(updateData.headline);
+        await User.findByIdAndUpdate(req.user.id, updateData); 
+        res.json({ message: "Updated" }); 
+    } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
 app.post("/api/user/upload-photo", verifyToken, getUploadMiddleware("photo"), async (req, res) => {
@@ -500,8 +482,22 @@ app.post("/api/user/upload-photo", verifyToken, getUploadMiddleware("photo"), as
 });
 
 app.get("/api/search", verifyToken, async (req, res) => {
-    const users = await User.find({ name: { $regex: req.query.q, $options: "i" } }).select("name photo username");
-    res.json(users);
+    try {
+        const query = (req.query.q || "").toLowerCase();
+        const allUsers = await User.find({}).select("name photo username");
+        const matchedUsers = allUsers.filter(u => {
+            const decName = decryptChat(u.name) || "";
+            if (decName.toLowerCase().includes(query)) return true;
+            if (u.username && u.username.toLowerCase().includes(query)) return true;
+            return false;
+        }).map(u => ({
+            _id: u._id,
+            name: decryptChat(u.name),
+            photo: u.photo,
+            username: u.username
+        }));
+        res.json(matchedUsers);
+    } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
 app.put('/api/user/block/:id', verifyToken, async (req, res) => {
@@ -548,7 +544,7 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
 
         const newPost = new Post({
             userId: req.user.id,
-            content: req.body.content,
+            content: encryptChat(req.body.content),
             image: isVideo ? "" : fileUrl,
             video: isVideo ? fileUrl : "",
             category: isVideo ? 'reel' : 'general',
@@ -592,40 +588,53 @@ app.get("/api/posts", verifyToken, async (req, res) => {
         const currentUser = await User.findById(req.user.id);
         const prefKeyword = req.query.preferredKeyword;
 
+        let posts = [];
+
         if (prefKeyword) {
             const prefPosts = await Post.find({ userId: { $nin: currentUser.blockedUsers }, keywords: prefKeyword })
                 .populate("userId", "name photo username country")
                 .populate("comments.userId", "name photo username")
-                .sort({ createdAt: -1 });
+                .sort({ createdAt: -1 })
+                .lean();
 
             const otherPosts = await Post.find({ userId: { $nin: currentUser.blockedUsers }, keywords: { $ne: prefKeyword } })
                 .populate("userId", "name photo username country")
                 .populate("comments.userId", "name photo username")
-                .sort({ createdAt: -1 });
+                .sort({ createdAt: -1 })
+                .lean();
 
-            let posts = [];
             let prefIndex = 0;
             let otherIndex = 0;
 
             while (prefIndex < prefPosts.length || otherIndex < otherPosts.length) {
-                // 4 to 8 videos of preferred keyword
                 let burst = Math.floor(Math.random() * 5) + 4; 
                 for (let i = 0; i < burst && prefIndex < prefPosts.length; i++) {
                     posts.push(prefPosts[prefIndex++]);
                 }
-                // Exactly 1 random video
                 if (otherIndex < otherPosts.length) {
                     posts.push(otherPosts[otherIndex++]);
                 }
             }
-            return res.json(posts);
         } else {
-            const posts = await Post.find({ userId: { $nin: currentUser.blockedUsers } })
+            posts = await Post.find({ userId: { $nin: currentUser.blockedUsers } })
                 .populate("userId", "name photo username country")
                 .populate("comments.userId", "name photo username")
-                .sort({ createdAt: -1 });
-            res.json(posts);
+                .sort({ createdAt: -1 })
+                .lean();
         }
+
+        posts.forEach(p => {
+            if (p.content) p.content = decryptChat(p.content);
+            if (p.userId && p.userId.name) p.userId.name = decryptChat(p.userId.name);
+            if (p.comments) {
+                p.comments.forEach(c => {
+                    if (c.text) c.text = decryptChat(c.text);
+                    if (c.userId && c.userId.name) c.userId.name = decryptChat(c.userId.name);
+                });
+            }
+        });
+
+        res.json(posts);
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
@@ -662,15 +671,23 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
     try {
         const user = await User.findById(req.user.id);
         const post = await Post.findById(req.params.id);
-        post.comments.push({ userId: user._id, userName: user.name, text: req.body.text });
+        const encText = encryptChat(req.body.text);
+        post.comments.push({ userId: user._id, userName: user.name, text: encText });
         await post.save();
 
         if (post.userId.toString() !== req.user.id) {
-            await sendPushNotification(post.userId, `${user.name} commented: ${req.body.text}`, 'comment', user, post._id, post.image);
+            await sendPushNotification(post.userId, `${decryptChat(user.name)} commented: ${req.body.text}`, 'comment', user, post._id, post.image);
             await new Notification({ recipient: post.userId, sender: req.user.id, type: 'comment', message: `commented on your post.`, relatedId: post._id }).save();
         }
 
-        res.json(post.comments);
+        const decComments = post.comments.map(c => {
+            const obj = c.toObject();
+            obj.text = decryptChat(obj.text);
+            obj.userName = decryptChat(obj.userName);
+            return obj;
+        });
+
+        res.json(decComments);
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
