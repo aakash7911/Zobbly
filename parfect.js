@@ -219,6 +219,14 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
             return;
         }
 
+        // --- ONLINE STATUS CHECK ---
+        // If the user's lastActive was within the last 20 seconds, they have the app OPEN.
+        const isOnline = receiver.lastActive && (Date.now() - receiver.lastActive.getTime() < 20000);
+        if (isOnline) {
+            console.log(`⚠️ Notification Skipped: ${receiver.name} is currently ONLINE in the app.`);
+            return;
+        }
+
         const senderName = senderData.name || "Zobbly User";
         let senderPhotoUrl = formatUrl(senderData.photo);
         if (senderPhotoUrl === "") senderPhotoUrl = null;
