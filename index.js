@@ -792,7 +792,7 @@ app.get("/api/messages/:otherId", verifyToken, async (req, res) => {
     res.json(decryptedMsgs);
 });
 
-// 🔥 TEXT MESSAGE (Updated for DB Notification)
+// 🔥 TEXT MESSAGE (Updated for DB Notification Throttling)
 app.post("/api/messages", verifyToken, async (req, res) => {
     const { receiverId, content } = req.body;
     const securedContent = encryptChat(content);
@@ -801,7 +801,13 @@ app.post("/api/messages", verifyToken, async (req, res) => {
 
     const user = await User.findById(req.user.id);
     await sendPushNotification(receiverId, `${user.name}: sent a secure message.`, 'message', user, user._id);
-    await new Notification({ recipient: receiverId, sender: req.user.id, type: 'message', message: `sent you a message.` }).save();
+    
+    // Throttling: Only save local notification if there isn't one from this sender in the last 10 mins
+    const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const recentNotif = await Notification.findOne({ recipient: receiverId, sender: req.user.id, type: 'message', createdAt: { $gte: tenMinsAgo } });
+    if (!recentNotif) {
+        await new Notification({ recipient: receiverId, sender: req.user.id, type: 'message', message: `sent you a message.` }).save();
+    }
 
     // 🔥 CACHE FIX
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -824,7 +830,13 @@ app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), a
     // Notification logic intact
     const user = await User.findById(req.user.id);
     await sendPushNotification(req.body.receiverId, `${user.name} sent an attachment.`, 'message', user, user._id);
-    await new Notification({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', message: `sent you an attachment.` }).save();
+    
+    // Throttling: Only save local notification if there isn't one from this sender in the last 10 mins
+    const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const recentNotif = await Notification.findOne({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', createdAt: { $gte: tenMinsAgo } });
+    if (!recentNotif) {
+        await new Notification({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', message: `sent you an attachment.` }).save();
+    }
     
     // 🔥 CACHE FIX
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
