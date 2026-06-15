@@ -3,6 +3,7 @@ const CryptoJS = require('crypto-js');
 const CHAT_SECRET = process.env.CHAT_SECRET || "zobbly_default_secret";
 
 const MAGIC_WORDS = [];
+let oldMagicWord = process.env.MAGIC_WORD ? process.env.MAGIC_WORD.trim() : "";
 
 for (let key in process.env) {
     if (key.startsWith('MAGIC_WORD') && process.env[key]) {
@@ -29,7 +30,8 @@ function encryptChat(msg) {
         i += step;
         
         if (i < cipher.length) {
-            result += randomWord;
+            // Use "-" delimiter to prevent base64 collisions (since base64 uses + and / but not -)
+            result += "-" + randomWord + "-";
         }
     }
     
@@ -44,11 +46,28 @@ function decryptChat(cipherText) {
         
         let cleanCipher = cipherText;
         
+        // 1. New secure format: words are wrapped in "-"
         MAGIC_WORDS.forEach(word => {
-            if (word) cleanCipher = cleanCipher.split(word).join("");
+            if (word) cleanCipher = cleanCipher.split("-" + word + "-").join("");
         });
         
-        // If the cleaned text does not start with standard AES base64 signature, it's likely plain text
+        // 2. Fallbacks for old/flawed formats
+        if (!cleanCipher.startsWith("U2FsdGVkX1")) {
+            let fallbackCipher = cleanCipher;
+            MAGIC_WORDS.forEach(word => {
+                if (word) fallbackCipher = fallbackCipher.split(word).join("");
+            });
+            if (fallbackCipher.startsWith("U2FsdGVkX1")) {
+                cleanCipher = fallbackCipher;
+            } else if (oldMagicWord && cleanCipher.includes(oldMagicWord)) {
+                let oldFallback = cleanCipher.split(oldMagicWord).join("");
+                if (oldFallback.startsWith("U2FsdGVkX1")) {
+                    cleanCipher = oldFallback;
+                }
+            }
+        }
+        
+        // If it STILL doesn't start with standard AES signature, it's likely plain text or unrecoverable
         if (!cleanCipher.startsWith("U2FsdGVkX1")) {
             return cipherText;
         }
