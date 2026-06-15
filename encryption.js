@@ -45,15 +45,20 @@ function decryptChat(cipherText) {
         let cleanCipher = cipherText;
         
         MAGIC_WORDS.forEach(word => {
-            cleanCipher = cleanCipher.split(word).join("");
+            if (word) cleanCipher = cleanCipher.split(word).join("");
         });
+        
+        // If the cleaned text does not start with standard AES base64 signature, it's likely plain text
+        if (!cleanCipher.startsWith("U2FsdGVkX1")) {
+            return cipherText;
+        }
         
         let bytes = CryptoJS.AES.decrypt(cleanCipher, CHAT_SECRET);
         let originalText = bytes.toString(CryptoJS.enc.Utf8);
         return originalText ? originalText : "🔒 [Secure Zobbly Message]";
     } catch (e) {
         console.error("Zobbly Security Alert: Decryption failed!", e);
-        return "🔒 [Encrypted Message]";
+        return cipherText.startsWith("U2FsdGVkX1") ? "🔒 [Encrypted Message]" : cipherText;
     }
 }
 
