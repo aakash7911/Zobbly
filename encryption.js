@@ -5,7 +5,7 @@ const CHAT_SECRET = process.env.CHAT_SECRET || "zobbly_default_secret";
 const MAGIC_WORDS = [];
 
 for (let key in process.env) {
-    if (key.startsWith('MAGIC_WORD_') && process.env[key]) {
+    if (key.startsWith('MAGIC_WORD') && process.env[key]) {
         MAGIC_WORDS.push(process.env[key].trim());
     }
 }
