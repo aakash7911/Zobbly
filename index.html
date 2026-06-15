@@ -310,6 +310,8 @@
     let myFollowing = [];
     let myBlockedUsers = [];
     let authContext = "";
+    window.keywordInteractions = {};
+    window.preferredKeyword = null;
 
     /* --- TRANSLATION DATA --- */
     const translations = {
@@ -496,7 +498,11 @@
         feed: {
             create: async(fd) => fetch(`${API_BASE}/api/posts/create`, {method:"POST", headers: { "x-auth-token": localStorage.getItem("token") }, body:fd}),
             getAll: async() => {
-                const res = await fetch(`${API_BASE}/api/posts?t=${new Date().getTime()}`, {headers: getHeaders()});
+                let url = `${API_BASE}/api/posts?t=${new Date().getTime()}`;
+                if (window.preferredKeyword) {
+                    url += `&preferredKeyword=${window.preferredKeyword}`;
+                }
+                const res = await fetch(url, {headers: getHeaders()});
                 if(!res.ok) throw new Error("Feed Error");
                 return res.json();
             },
@@ -763,6 +769,7 @@
 
         try {
             let posts = await APIService.feed.getAll();
+            window.currentPostsData = posts;
             const myId = localStorage.getItem("userId");
             const myCountry = localStorage.getItem("userCountry") || "India";
 
@@ -964,6 +971,20 @@
 
     async function toggleLike(id) {
         await APIService.feed.like(id);
+        
+        // Keyword Tracking Logic
+        if (window.currentPostsData) {
+            const post = window.currentPostsData.find(p => p._id === id);
+            if (post && post.keywords && post.keywords.length > 0) {
+                post.keywords.forEach(kw => {
+                    window.keywordInteractions[kw] = (window.keywordInteractions[kw] || 0) + 1;
+                    if (window.keywordInteractions[kw] >= 3 && window.preferredKeyword !== kw) {
+                        window.preferredKeyword = kw;
+                        showToast(`Personalizing feed based on your interests!`);
+                    }
+                });
+            }
+        }
         // Logic to refresh view based on where user is (Feed or Profile)
         const mainContent = document.getElementById('main-content');
         if(mainContent.innerHTML.includes('id="profile-view"')) {
@@ -985,6 +1006,20 @@
     function toggleComment(id) { document.getElementById(`comments-${id}`).classList.toggle('hidden'); }
     async function postComment(id) {
         await APIService.feed.comment(id, document.getElementById(`inp-${id}`).value);
+        
+        // Keyword Tracking Logic
+        if (window.currentPostsData) {
+            const post = window.currentPostsData.find(p => p._id === id);
+            if (post && post.keywords && post.keywords.length > 0) {
+                post.keywords.forEach(kw => {
+                    window.keywordInteractions[kw] = (window.keywordInteractions[kw] || 0) + 1;
+                    if (window.keywordInteractions[kw] >= 3 && window.preferredKeyword !== kw) {
+                        window.preferredKeyword = kw;
+                        showToast(`Personalizing feed based on your interests!`);
+                    }
+                });
+            }
+        }
         // Refresh based on view
         const mainContent = document.getElementById('main-content');
         if(mainContent.innerHTML.includes('id="profile-view"')) {

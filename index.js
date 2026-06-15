@@ -230,7 +230,8 @@ const postSchema = new mongoose.Schema({
     }],
     reportedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     views: { type: Number, default: 0 },
-    category: { type: String, default: 'general' }
+    category: { type: String, default: 'general' },
+    keywords: [{ type: String }]
 }, { timestamps: true });
 
 const Post = mongoose.model("Post", postSchema);
@@ -540,12 +541,18 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
         const fileUrl = req.file ? req.file.path : "";
         const isVideo = req.file ? req.file.mimetype.startsWith('video') : false;
 
+        // Keyword Extraction Logic
+        const keywordsList = ["love", "farming", "factory", "tech", "music", "dance", "comedy", "sports", "gaming", "news", "education", "motivation"];
+        const contentLower = (req.body.content || "").toLowerCase();
+        const extractedKeywords = keywordsList.filter(kw => contentLower.includes(kw));
+
         const newPost = new Post({
             userId: req.user.id,
             content: req.body.content,
             image: isVideo ? "" : fileUrl,
             video: isVideo ? fileUrl : "",
-            category: isVideo ? 'reel' : 'general'
+            category: isVideo ? 'reel' : 'general',
+            keywords: extractedKeywords
         });
 
         await newPost.save();
@@ -583,11 +590,42 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
 app.get("/api/posts", verifyToken, async (req, res) => {
     try {
         const currentUser = await User.findById(req.user.id);
-        const posts = await Post.find({ userId: { $nin: currentUser.blockedUsers } })
-            .populate("userId", "name photo username country")
-            .populate("comments.userId", "name photo username")
-            .sort({ createdAt: -1 });
-        res.json(posts);
+        const prefKeyword = req.query.preferredKeyword;
+
+        if (prefKeyword) {
+            const prefPosts = await Post.find({ userId: { $nin: currentUser.blockedUsers }, keywords: prefKeyword })
+                .populate("userId", "name photo username country")
+                .populate("comments.userId", "name photo username")
+                .sort({ createdAt: -1 });
+
+            const otherPosts = await Post.find({ userId: { $nin: currentUser.blockedUsers }, keywords: { $ne: prefKeyword } })
+                .populate("userId", "name photo username country")
+                .populate("comments.userId", "name photo username")
+                .sort({ createdAt: -1 });
+
+            let posts = [];
+            let prefIndex = 0;
+            let otherIndex = 0;
+
+            while (prefIndex < prefPosts.length || otherIndex < otherPosts.length) {
+                // 4 to 8 videos of preferred keyword
+                let burst = Math.floor(Math.random() * 5) + 4; 
+                for (let i = 0; i < burst && prefIndex < prefPosts.length; i++) {
+                    posts.push(prefPosts[prefIndex++]);
+                }
+                // Exactly 1 random video
+                if (otherIndex < otherPosts.length) {
+                    posts.push(otherPosts[otherIndex++]);
+                }
+            }
+            return res.json(posts);
+        } else {
+            const posts = await Post.find({ userId: { $nin: currentUser.blockedUsers } })
+                .populate("userId", "name photo username country")
+                .populate("comments.userId", "name photo username")
+                .sort({ createdAt: -1 });
+            res.json(posts);
+        }
     } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
