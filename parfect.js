@@ -200,6 +200,7 @@ const messageSchema = new mongoose.Schema({
     content: { type: String },
     type: { type: String, default: "text" },
     fileUrl: { type: String },
+    reaction: { type: String, default: "" },
     timestamp: { type: Date, default: Date.now }
 }, { timestamps: true });
 
@@ -810,7 +811,7 @@ app.get("/api/messages/:otherId", verifyToken, async (req, res) => {
         
         return {
             _id: msg._id, senderId: msg.senderId, receiverId: msg.receiverId,
-            content: cleanContent, type: msg.type, fileUrl: cleanFileUrl, createdAt: msg.createdAt
+            content: cleanContent, type: msg.type, fileUrl: cleanFileUrl, createdAt: msg.createdAt, reaction: msg.reaction || ""
         };
     });
 
@@ -843,6 +844,29 @@ app.post("/api/messages", verifyToken, async (req, res) => {
     res.set('Expires', '-1');
     res.set('Pragma', 'no-cache');
     res.json({ message: "Sent" });
+});
+
+// 🔥 MESSAGE REACTION (Emoji)
+app.put("/api/messages/react/:id", verifyToken, async (req, res) => {
+    try {
+        const messageId = req.params.id;
+        const { emoji } = req.body; 
+        
+        const message = await Message.findById(messageId);
+        if (!message) {
+            return res.status(404).json({ success: false, error: "Message not found" });
+        }
+        
+        if (emoji === null || message.reaction === emoji) {
+            message.reaction = ""; 
+        } else {
+            message.reaction = emoji; 
+        }
+        await message.save();
+        res.json({ success: true, reaction: message.reaction });
+    } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+    }
 });
 
 // 🔥 FILE/IMAGE/VIDEO MESSAGE (Upgraded with Encrypted DB Link Protection)
