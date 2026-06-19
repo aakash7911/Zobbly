@@ -417,41 +417,42 @@ app.post("/api/reset-password", async (req, res) => {
 
 app.delete("/api/user/delete", verifyToken, async (req, res) => {
     try {
-        const userId = req.user.id;
+        const userIdString = req.user.id;
+        const userObjId = new mongoose.Types.ObjectId(userIdString);
         
         // 1. Remove user from followers and following arrays of other users
         await User.updateMany(
-            { $or: [{ followers: userId }, { following: userId }] },
-            { $pull: { followers: userId, following: userId } }
+            { $or: [{ followers: userObjId }, { following: userObjId }] },
+            { $pull: { followers: userObjId, following: userObjId } }
         );
 
         // 2. Delete all posts by the user
-        await Post.deleteMany({ userId });
+        await Post.deleteMany({ userId: userObjId });
 
         // 3. Remove user's likes from all posts
         await Post.updateMany(
-            { likes: userId },
-            { $pull: { likes: userId } }
+            { likes: userObjId },
+            { $pull: { likes: userObjId } }
         );
 
         // 4. Remove user's comments from all posts
         await Post.updateMany(
-            { "comments.userId": userId },
-            { $pull: { comments: { userId: userId } } }
+            { "comments.userId": userObjId },
+            { $pull: { comments: { userId: userObjId } } }
         );
 
         // 5. Delete all messages sent or received by the user
         await Message.deleteMany({
-            $or: [{ senderId: userId }, { receiverId: userId }]
+            $or: [{ senderId: userObjId }, { receiverId: userObjId }]
         });
 
         // 6. Delete all notifications sent or received by the user
         await Notification.deleteMany({
-            $or: [{ sender: userId }, { recipient: userId }]
+            $or: [{ sender: userObjId }, { recipient: userObjId }]
         });
 
         // 7. Finally, delete the user account
-        await User.findByIdAndDelete(userId);
+        await User.findByIdAndDelete(userObjId);
 
         res.json({ message: "Account and all associated data deleted successfully." });
     } catch (err) {
