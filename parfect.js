@@ -643,7 +643,7 @@ app.post("/api/posts/create", verifyToken, getUploadArrayMiddleware("postImages"
         res.status(201).json(newPost);
     } catch (e) {
         console.error("❌ Post Create Error:", e);
-        res.status(500).json({ error: "Upload Failed" });
+        res.status(500).json({ error: "Upload Failed: " + e.message });
     }
 });
 
