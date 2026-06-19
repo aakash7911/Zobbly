@@ -92,6 +92,13 @@ const getUploadMiddleware = (fieldName) => {
         uploadMiddlewares[randomIndex].single(fieldName)(req, res, next);
     };
 };
+
+const getUploadArrayMiddleware = (fieldName, maxCount) => {
+    return (req, res, next) => {
+        const randomIndex = Math.floor(Math.random() * uploadMiddlewares.length);
+        uploadMiddlewares[randomIndex].array(fieldName, maxCount)(req, res, next);
+    };
+};
 // ===================================================================
 
 // ------------------- MIDDLEWARE -------------------
@@ -180,6 +187,7 @@ const postSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     content: { type: String, required: true },
     image: { type: String },
+    images: { type: [String], default: [] },
     video: { type: String },
     likes: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     comments: [{
@@ -565,17 +573,34 @@ app.post('/api/user/report/:id', verifyToken, async (req, res) => {
 });
 
 // --- 🔥 POST CREATION ---
-app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), async (req, res) => {
+app.post("/api/posts/create", verifyToken, getUploadArrayMiddleware("postImages", 10), async (req, res) => {
     console.log("📥 Create Post Request Recieved"); // DEBUG
     try {
-        if (req.file) {
+        let fileUrl = "";
+        let isVideo = false;
+        let imagesArray = [];
+
+        if (req.files && req.files.length > 0) {
+            console.log("📁 Files Detected:", req.files.length);
+            if (req.files[0].mimetype.startsWith('video')) {
+                isVideo = true;
+                fileUrl = req.files[0].path;
+            } else {
+                imagesArray = req.files.map(f => f.path);
+                fileUrl = imagesArray[0]; // Fallback for old clients/frontend expecting single image
+            }
+        } else if (req.file) { // Fallback in case old single middleware was somehow used
             console.log("📁 File Detected:", req.file.path, "Type:", req.file.mimetype);
+            if (req.file.mimetype.startsWith('video')) {
+                isVideo = true;
+                fileUrl = req.file.path;
+            } else {
+                fileUrl = req.file.path;
+                imagesArray = [fileUrl];
+            }
         } else {
             console.log("📝 Text-only post");
         }
-
-        const fileUrl = req.file ? req.file.path : "";
-        const isVideo = req.file ? req.file.mimetype.startsWith('video') : false;
 
         // Keyword Extraction Logic
         const keywordsList = ["love", "farming", "factory", "tech", "music", "dance", "comedy", "sports", "gaming", "news", "education", "motivation"];
@@ -586,6 +611,7 @@ app.post("/api/posts/create", verifyToken, getUploadMiddleware("postImage"), asy
             userId: req.user.id,
             content: encryptChat(req.body.content),
             image: isVideo ? "" : fileUrl,
+            images: isVideo ? [] : imagesArray,
             video: isVideo ? fileUrl : "",
             category: isVideo ? 'reel' : 'general',
             keywords: extractedKeywords
