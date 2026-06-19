@@ -95,7 +95,8 @@ const getUploadMiddleware = (fieldName) => {
 const getUploadArrayMiddleware = (fieldName, maxCount) => {
     return (req, res, next) => {
         const randomIndex = Math.floor(Math.random() * uploadMiddlewares.length);
-        uploadMiddlewares[randomIndex].array(fieldName, maxCount)(req, res, next);
+        // Use .any() instead of .array() to accept both 'postImage' and 'postImages' fields
+        uploadMiddlewares[randomIndex].any()(req, res, next);
     };
 };
 // ===================================================================
