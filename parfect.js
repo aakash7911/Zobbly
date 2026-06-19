@@ -151,7 +151,8 @@ const userSchema = new mongoose.Schema({
     blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     followers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     following: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
-    lastActive: { type: Date, default: Date.now }
+    lastActive: { type: Date, default: Date.now },
+    reelShareFreq: { type: Map, of: Number, default: {} }
 }, { timestamps: true });
 
 const User = mongoose.model("User", userSchema);
@@ -403,6 +404,36 @@ app.post("/api/reset-password", async (req, res) => {
 });
 
 // --- USER & PROFILE ROUTES ---
+// 1. Update share frequency
+app.post('/api/user/update-share-freq', verifyToken, async (req, res) => {
+    try {
+        const userId = req.user.id;
+        const { targetUserId } = req.body;
+        const user = await User.findById(userId);
+        if (!user) return res.status(404).json({ success: false, message: "User not found" });
+        if (!user.reelShareFreq) {
+            user.reelShareFreq = new Map();
+        }
+        const currentCount = user.reelShareFreq.get(targetUserId) || 0;
+        user.reelShareFreq.set(targetUserId, currentCount + 1);
+        await user.save();
+        res.json({ success: true, message: "Frequency updated" });
+    } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// 2. Get share frequency
+app.get('/api/user/get-share-freq', verifyToken, async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+        if (!user) return res.status(404).json({ success: false, message: "User not found" });
+        res.json({ success: true, data: user.reelShareFreq || {} });
+    } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
 app.get("/api/user/profile/:id", async (req, res) => {
     try {
         const user = await User.findById(req.params.id).select("-password -otp").lean();
