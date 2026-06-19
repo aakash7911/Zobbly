@@ -1007,12 +1007,18 @@ app.post("/api/admin/add-youtube-reel", async (req, res) => {
         // ✅ SAFE TAREQA: YouTube Embed URL taiyar karna
         const embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&loop=1&controls=0&modestbranding=1&rel=0&showinfo=0&disablekb=1&playsinline=1`;
 
+        // Keyword Extraction Logic
+        const keywordsList = ["love", "farming", "factory", "tech", "music", "dance", "comedy", "sports", "gaming", "news", "education", "motivation"];
+        const contentLower = (title || "Must Watch Zobbly Reel! 🔥").toLowerCase();
+        const extractedKeywords = keywordsList.filter(kw => contentLower.includes(kw));
+
         const newPost = new Post({
             userId: zobblyUser._id,
             content: title || "Must Watch Zobbly Reel! 🔥",
             image: "", 
             video: embedUrl, 
-            category: "youtube_reel" // 👈 Frontend ko batane ke liye ki ye YouTube ki video hai
+            category: "youtube_reel", // 👈 Frontend ko batane ke liye ki ye YouTube ki video hai
+            keywords: extractedKeywords
         });
 
         await newPost.save();
