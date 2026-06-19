@@ -416,6 +416,51 @@ app.post("/api/reset-password", async (req, res) => {
 });
 
 // --- USER & PROFILE ROUTES ---
+
+app.delete("/api/user/delete", verifyToken, async (req, res) => {
+    try {
+        const userId = req.user.id;
+        
+        // 1. Remove user from followers and following arrays of other users
+        await User.updateMany(
+            { $or: [{ followers: userId }, { following: userId }] },
+            { $pull: { followers: userId, following: userId } }
+        );
+
+        // 2. Delete all posts by the user
+        await Post.deleteMany({ userId });
+
+        // 3. Remove user's likes from all posts
+        await Post.updateMany(
+            { likes: userId },
+            { $pull: { likes: userId } }
+        );
+
+        // 4. Remove user's comments from all posts
+        await Post.updateMany(
+            { "comments.userId": userId },
+            { $pull: { comments: { userId: userId } } }
+        );
+
+        // 5. Delete all messages sent or received by the user
+        await Message.deleteMany({
+            $or: [{ senderId: userId }, { receiverId: userId }]
+        });
+
+        // 6. Delete all notifications sent or received by the user
+        await Notification.deleteMany({
+            $or: [{ sender: userId }, { recipient: userId }]
+        });
+
+        // 7. Finally, delete the user account
+        await User.findByIdAndDelete(userId);
+
+        res.json({ message: "Account and all associated data deleted successfully." });
+    } catch (err) {
+        console.error("❌ Delete Account Error:", err);
+        res.status(500).json({ error: "Failed to delete account" });
+    }
+});
 // 1. Update share frequency
 app.post('/api/user/update-share-freq', verifyToken, async (req, res) => {
     try {
