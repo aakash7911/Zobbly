@@ -238,7 +238,10 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
             return;
         }
 
-        const senderName = senderData.name || "Zobbly User";
+        let senderName = "Zobbly User";
+        if (senderData && senderData.name) {
+            senderName = decryptChat(senderData.name) || "Zobbly User";
+        }
         let senderPhotoUrl = formatUrl(senderData.photo);
         if (senderPhotoUrl === "") senderPhotoUrl = null;
 
@@ -511,6 +514,7 @@ app.get("/api/user/profile/:id", async (req, res) => {
                 p.comments.forEach(c => {
                     if (c.text) c.text = decryptChat(c.text);
                     if (c.userId && c.userId.name) c.userId.name = decryptChat(c.userId.name);
+                    if (c.userName) c.userName = decryptChat(c.userName);
                 });
             }
         });
@@ -550,11 +554,11 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
 });
 
 app.get("/api/user/followers/:id", verifyToken, async (req, res) => {
-    try { const user = await User.findById(req.params.id).populate("followers", "name photo username"); res.json(user.followers); } catch (e) { res.status(500).json({ error: "Error" }); }
+    try { const user = await User.findById(req.params.id).populate("followers", "name photo username").lean(); if(user && user.followers) { user.followers.forEach(f => { if(f.name) f.name = decryptChat(f.name); }); } res.json(user ? user.followers : []); } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
 app.get("/api/user/following/:id", verifyToken, async (req, res) => {
-    try { const user = await User.findById(req.params.id).populate("following", "name photo username"); res.json(user.following); } catch (e) { res.status(500).json({ error: "Error" }); }
+    try { const user = await User.findById(req.params.id).populate("following", "name photo username").lean(); if(user && user.following) { user.following.forEach(f => { if(f.name) f.name = decryptChat(f.name); }); } res.json(user ? user.following : []); } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
 app.put("/api/user/update", verifyToken, async (req, res) => {
@@ -741,6 +745,7 @@ app.get("/api/posts", verifyToken, async (req, res) => {
                 p.comments.forEach(c => {
                     if (c.text) c.text = decryptChat(c.text);
                     if (c.userId && c.userId.name) c.userId.name = decryptChat(c.userId.name);
+                    if (c.userName) c.userName = decryptChat(c.userName);
                 });
             }
         });
@@ -835,7 +840,14 @@ app.get("/api/notifications", verifyToken, async (req, res) => {
 
         const notifs = await Notification.find({ recipient: req.user.id })
             .populate("sender", "name photo")
-            .sort({ createdAt: -1 });
+            .sort({ createdAt: -1 })
+            .lean();
+            
+        if (notifs) {
+            notifs.forEach(n => {
+                if (n.sender && n.sender.name) n.sender.name = decryptChat(n.sender.name);
+            });
+        }
             
         res.json(notifs);
     } catch (e) {
