@@ -756,6 +756,7 @@ app.get("/api/posts", verifyToken, async (req, res) => {
         posts.forEach(p => {
             if (p.content) p.content = decryptChat(p.content);
             if (p.userId && p.userId.name) p.userId.name = decryptChat(p.userId.name);
+            if (p.userId && p.userId.country) p.userId.country = decryptChat(p.userId.country);
             if (p.comments) {
                 p.comments.forEach(c => {
                     if (c.text) c.text = decryptChat(c.text);
