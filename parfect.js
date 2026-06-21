@@ -315,6 +315,16 @@ app.post("/api/register", async (req, res) => {
         const { name, email, password, username, country, language, otp } = req.body;
         if (!otp) return res.status(400).json({ error: "OTP Required" });
 
+        // --- BACKEND VALIDATIONS (To prevent long strings) ---
+        if (name && name.length > 30) {
+            return res.status(400).json({ error: "Name cannot exceed 30 characters" });
+        }
+        
+        const allowedCountries = ['India', 'USA', 'UK', 'Canada', 'Other'];
+        if (country && !allowedCountries.includes(country)) {
+            return res.status(400).json({ error: "Invalid country selected" });
+        }
+
         const validOtp = await Otp.findOne({ email });
         if (!validOtp || validOtp.otp !== otp) {
             console.log("❌ Register Failed: Invalid OTP");
@@ -564,6 +574,11 @@ app.get("/api/user/following/:id", verifyToken, async (req, res) => {
 app.put("/api/user/update", verifyToken, async (req, res) => {
     try {
         const updateData = { ...req.body };
+        
+        if (updateData.name && updateData.name.length > 30) {
+            return res.status(400).json({ error: "Name cannot exceed 30 characters" });
+        }
+        
         if (updateData.name) updateData.name = encryptChat(updateData.name);
         if (updateData.headline) updateData.headline = encryptChat(updateData.headline);
         await User.findByIdAndUpdate(req.user.id, updateData); 
