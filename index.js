@@ -111,6 +111,24 @@ app.use(cors({
     allowedHeaders: ["Content-Type", "x-auth-token"]
 }));
 
+// --- 🛡️ SECURITY & RATE LIMITING ---
+const rateLimit = require('express-rate-limit');
+
+// 1. General API Limiter (Prevents DDoS & Brute Force)
+const apiLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 300, // Limit each IP to 300 requests per 15 mins
+    message: { error: "Too many requests from this IP. Please try again after 15 minutes." }
+});
+app.use('/api/', apiLimiter);
+
+// 2. Strict OTP Route Limiter (Prevents OTP Spamming via bot networks)
+const otpLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000, // 1 hour
+    max: 5, // Limit each IP to 5 OTP requests per hour
+    message: { error: "Too many OTP requests from this IP. Try again after an hour." }
+});
+
 // ------------------- DATABASE CONNECT -------------------
 console.log("⏳ Connecting to MongoDB...");
 mongoose.connect(process.env.MONGO_URI)
@@ -216,6 +234,14 @@ const messageSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 const Message = mongoose.model("Message", messageSchema);
+
+// --- OTP RATE LIMIT SCHEMA (Daily Email Tracking) ---
+const otpLimitSchema = new mongoose.Schema({
+    email: { type: String, required: true },
+    count: { type: Number, default: 1 },
+    date: { type: String, required: true }
+});
+const OtpLimit = mongoose.model("OtpLimit", otpLimitSchema);
 
 // --- 🔥 SMART PUSH NOTIFICATION HELPER (Updated for New Android Versions) ---
 const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
@@ -370,10 +396,25 @@ app.post("/api/login", async (req, res) => {
 });
 
 // ✅ SEND OTP ROUTE
-app.post("/api/send-otp", async (req, res) => {
+app.post("/api/send-otp", otpLimiter, async (req, res) => {
     console.log("📥 Sending OTP to:", req.body.email); // DEBUG
     try {
         const { email, type } = req.body;
+
+        // 🔒 STRICT DAILY OTP LIMIT CHECK (Max 4 per day)
+        const today = new Date().toISOString().split('T')[0];
+        let dailyLimit = await OtpLimit.findOne({ email, date: today });
+        
+        if (dailyLimit) {
+            if (dailyLimit.count >= 4) {
+                console.log(`❌ OTP Blocked: Daily limit reached for ${email}`);
+                return res.status(429).json({ error: "Daily limit reached. You can only request 4 OTPs per day." });
+            }
+            dailyLimit.count += 1;
+            await dailyLimit.save();
+        } else {
+            await new OtpLimit({ email, count: 1, date: today }).save();
+        }
         const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
 
         if (type === 'register') {
