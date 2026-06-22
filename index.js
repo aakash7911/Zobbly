@@ -218,7 +218,10 @@ const postSchema = new mongoose.Schema({
     reportedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     views: { type: Number, default: 0 },
     category: { type: String, default: 'general' },
-    keywords: [{ type: String }]
+    keywords: [{ type: String }],
+    link: { type: String },
+    videoTitle: { type: String },
+    videoTags: [{ type: String }]
 }, { timestamps: true });
 
 const Post = mongoose.model("Post", postSchema);
@@ -679,6 +682,30 @@ app.post('/api/user/report/:id', verifyToken, async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// --- YOUTUBE API HELPER ---
+async function getYouTubeVideoDetails(videoUrl) {
+    if (!videoUrl) return null;
+    const match = videoUrl.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i);
+    if (!match) return null;
+    
+    const videoId = match[1];
+    const API_KEY = process.env.YOUTUBE_API_KEY; 
+    if (!API_KEY) return null;
+    
+    try {
+        const response = await axios.get(`https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${videoId}&key=${API_KEY}`);
+        if (!response.data.items || response.data.items.length === 0) return null;
+        const data = response.data.items[0].snippet;
+        return {
+            title: data.title,
+            tags: data.tags || []
+        };
+    } catch (error) {
+        console.error("YouTube API Error:", error.message);
+        return null;
+    }
+}
+
 // --- 🔥 POST CREATION ---
 app.post("/api/posts/create", verifyToken, getUploadArrayMiddleware("postImages", 10), async (req, res) => {
     console.log("📥 Create Post Request Recieved"); // DEBUG
@@ -714,6 +741,24 @@ app.post("/api/posts/create", verifyToken, getUploadArrayMiddleware("postImages"
         const contentLower = (req.body.content || "").toLowerCase();
         const extractedKeywords = keywordsList.filter(kw => contentLower.includes(kw));
 
+        // YouTube Tag Extraction Logic
+        let extractedVideoTags = [];
+        let videoTitle = "";
+        let submittedLink = req.body.link || "";
+
+        if (!submittedLink && req.body.content) {
+            const ytMatch = req.body.content.match(/(https?:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/[^\s]+)/);
+            if (ytMatch) submittedLink = ytMatch[1];
+        }
+
+        if (submittedLink && (submittedLink.includes('youtu.be') || submittedLink.includes('youtube.com'))) {
+            const details = await getYouTubeVideoDetails(submittedLink);
+            if (details) {
+                extractedVideoTags = details.tags.map(t => typeof t === 'string' ? t.toLowerCase() : ''); 
+                videoTitle = details.title;
+            }
+        }
+
         const newPost = new Post({
             userId: req.user.id,
             content: encryptChat(req.body.content),
@@ -721,7 +766,10 @@ app.post("/api/posts/create", verifyToken, getUploadArrayMiddleware("postImages"
             images: isVideo ? [] : imagesArray,
             video: isVideo ? fileUrl : "",
             category: isVideo ? 'reel' : 'general',
-            keywords: extractedKeywords
+            keywords: extractedKeywords,
+            link: submittedLink,
+            videoTitle: videoTitle,
+            videoTags: extractedVideoTags
         });
 
         await newPost.save();
@@ -754,6 +802,56 @@ app.post("/api/posts/create", verifyToken, getUploadArrayMiddleware("postImages"
         console.error("❌ Post Create Error:", e);
         res.status(500).json({ error: "Upload Failed: " + e.message });
     }
+});
+
+// --- 🎥 YOUTUBE VIDEO FEED ---
+app.get("/api/videos/feed", verifyToken, async (req, res) => {
+    try {
+        const currentUser = await User.findById(req.user.id);
+        const prefCategories = currentUser.preferredCategories || [];
+
+        let videoPosts = await Post.find({ 
+            link: { $regex: 'youtu', $options: 'i' },
+            userId: { $nin: currentUser.blockedUsers } 
+        })
+        .populate("userId", "name photo username country")
+        .sort({ createdAt: -1 })
+        .lean();
+
+        // Sort by matching preferredCategories (if any)
+        if (prefCategories.length > 0) {
+            videoPosts.sort((a, b) => {
+                const aMatch = (a.videoTags || []).some(tag => prefCategories.includes((tag || '').toLowerCase())) ? 1 : 0;
+                const bMatch = (b.videoTags || []).some(tag => prefCategories.includes((tag || '').toLowerCase())) ? 1 : 0;
+                return bMatch - aMatch;
+            });
+        }
+
+        // Decrypt
+        videoPosts.forEach(p => {
+            if (p.content) p.content = decryptChat(p.content);
+            if (p.userId && p.userId.name) p.userId.name = decryptChat(p.userId.name);
+            if (p.userId && p.userId.country) p.userId.country = decryptChat(p.userId.country);
+        });
+
+        res.json(videoPosts);
+    } catch (e) {
+        res.status(500).json({ error: "Error fetching video feed" });
+    }
+});
+
+// --- 🎯 UPDATE USER PREFERENCES ---
+app.post("/api/user/preferences", verifyToken, async (req, res) => {
+    try {
+        const { categories } = req.body;
+        if (Array.isArray(categories)) {
+            const formatted = categories.map(c => typeof c === 'string' ? c.toLowerCase() : '');
+            await User.findByIdAndUpdate(req.user.id, { 
+                $addToSet: { preferredCategories: { $each: formatted } } 
+            });
+        }
+        res.json({ message: "Preferences updated" });
+    } catch (e) { res.status(500).json({ error: "Error updating preferences" }); }
 });
 
 app.get("/api/posts", verifyToken, async (req, res) => {
