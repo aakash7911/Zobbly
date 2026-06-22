@@ -27,7 +27,7 @@ const axios = require("axios");
 const path = require("path");
 const fs = require("fs");
 const CryptoJS = require("crypto-js"); // ADDED FOR ENCRYPTION
-const ytdl = require("ytdl-core"); // ✅ NAYA: YouTube se direct MP4 nikalne ke liye
+const ytdl = require("@distube/ytdl-core"); // ✅ NAYA: YouTube se direct MP4 nikalne ke liye
 
 // --- CLOUDINARY SETUP ---
 const cloudinary = require('cloudinary').v2;
