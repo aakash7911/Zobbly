@@ -855,29 +855,7 @@ app.post("/api/user/preferences", verifyToken, async (req, res) => {
     } catch (e) { res.status(500).json({ error: "Error updating preferences" }); }
 });
 
-// --- 🚫 AD-FREE YOUTUBE STREAMING (Native MP4 Proxy) ---
-app.get("/api/stream/youtube", async (req, res) => {
-    try {
-        const videoUrl = req.query.url;
-        if (!videoUrl || !ytdl.validateURL(videoUrl)) {
-            return res.status(400).send("Invalid YouTube URL");
-        }
-        
-        // ytdl.getInfo automatically handles caching/signatures internally
-        const info = await ytdl.getInfo(videoUrl);
-        // Best quality containing both audio and video
-        const format = ytdl.chooseFormat(info.formats, { quality: 'highest', filter: 'audioandvideo' });
-        
-        if (!format) return res.status(404).send("Format not found");
 
-        res.header("Content-Type", "video/mp4");
-        // Stream directly to frontend <video> tag
-        ytdl(videoUrl, { format }).pipe(res);
-    } catch (err) {
-        console.error("YouTube Stream Error:", err.message);
-        res.status(500).send("Stream Error");
-    }
-});
 
 app.get("/api/posts", verifyToken, async (req, res) => {
     try {
