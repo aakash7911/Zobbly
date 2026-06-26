@@ -247,6 +247,14 @@ const otpLimitSchema = new mongoose.Schema({
 });
 const OtpLimit = mongoose.model("OtpLimit", otpLimitSchema);
 
+// --- LOGIN ATTEMPT SCHEMA (Block after 5 failed tries) ---
+const loginAttemptSchema = new mongoose.Schema({
+    email: { type: String, required: true, unique: true },
+    attempts: { type: Number, default: 0 },
+    lockUntil: { type: Date }
+});
+const LoginAttempt = mongoose.model("LoginAttempt", loginAttemptSchema);
+
 // --- 🔥 SMART PUSH NOTIFICATION HELPER (Updated for New Android Versions) ---
 const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
     console.log(`🔔 Preparing Notification for UserID: ${receiverId}`); // DEBUG
@@ -385,11 +393,46 @@ app.post("/api/login", async (req, res) => {
     console.log("📥 Login Attempt:", req.body.email); // DEBUG
     try {
         const { email, password } = req.body;
+        
+        // --- 🔒 CHECK LOGIN ATTEMPTS ---
+        let attempt = await LoginAttempt.findOne({ email });
+        if (attempt && attempt.lockUntil && attempt.lockUntil > new Date()) {
+            console.log(`❌ Login Blocked for ${email}. Locked until ${attempt.lockUntil}`);
+            return res.status(429).json({ error: "Aapne 5 baar galat password/email dala hai. Kripya 24 ghante baad koshish karein." });
+        }
+
         const user = await User.findOne({ email });
         if (!user || !(await bcrypt.compare(password, user.password))) {
             console.log("❌ Login Failed: Incorrect Credentials");
-            return res.status(400).json({ error: "Invalid Credentials" });
+            
+            // --- ⚠️ INCREMENT FAILED ATTEMPTS ---
+            if (!attempt) {
+                attempt = new LoginAttempt({ email, attempts: 1 });
+            } else {
+                attempt.attempts += 1;
+            }
+
+            if (attempt.attempts >= 5) {
+                // Lock for 24 hours
+                attempt.lockUntil = new Date(Date.now() + 24 * 60 * 60 * 1000);
+            }
+            await attempt.save();
+
+            let errorMsg = "Invalid Credentials";
+            if (attempt.attempts >= 5) {
+                errorMsg = "Aapne 5 baar galat password/email dala hai. Kripya 24 ghante baad koshish karein.";
+                return res.status(429).json({ error: errorMsg });
+            } else {
+                errorMsg = `Invalid Credentials. Warning: ${5 - attempt.attempts} attempts left before 24-hour block.`;
+                return res.status(400).json({ error: errorMsg });
+            }
         }
+
+        // --- ✅ SUCCESS: RESET ATTEMPTS ---
+        if (attempt) {
+            await LoginAttempt.deleteOne({ email });
+        }
+
         const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET);
         console.log("✅ Login Success:", decryptChat(user.name));
         res.json({ token, user: { _id: user._id, name: decryptChat(user.name), username: user.username, email: user.email, photo: user.photo, country: decryptChat(user.country), blockedUsers: user.blockedUsers } });
