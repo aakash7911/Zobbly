@@ -646,7 +646,7 @@ app.put("/api/user/follow/:id", verifyToken, async (req, res) => {
             await User.findByIdAndUpdate(req.user.id, { $addToSet: { following: targetId } });
 
             await new Notification({ recipient: targetId, sender: req.user.id, type: 'follow', message: `started following you.` }).save();
-            await sendPushNotification(targetId, `${me.name} started following you.`, "follow", me, me._id);
+            await sendPushNotification(targetId, `${decryptChat(me.name)} started following you.`, "follow", me, me._id);
 
             res.json({ status: "followed" });
         }
@@ -976,7 +976,7 @@ app.put("/api/posts/like/:id", verifyToken, async (req, res) => {
             // Like
             post.likes.push(req.user.id);
             if (post.userId.toString() !== req.user.id) {
-                await sendPushNotification(post.userId, `${user.name} liked your post.`, 'like', user, post._id, post.image);
+                await sendPushNotification(post.userId, `${decryptChat(user.name)} liked your post.`, 'like', user, post._id, post.image);
                 await new Notification({ recipient: post.userId, sender: req.user.id, type: 'like', message: `liked your post.`, relatedId: post._id }).save();
             }
         }
@@ -1124,7 +1124,7 @@ app.post("/api/messages", verifyToken, async (req, res) => {
     await new Message({ senderId: req.user.id, receiverId, content: securedContent }).save();
 
     const user = await User.findById(req.user.id);
-    await sendPushNotification(receiverId, `${user.name}: sent a secure message.`, 'message', user, user._id);
+    await sendPushNotification(receiverId, `${decryptChat(user.name)}: sent a secure message.`, 'message', user, user._id);
     
     // Throttling: Only save local notification if there isn't one from this sender in the last 10 mins
     const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
@@ -1176,7 +1176,7 @@ app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), a
     
     // Notification logic intact
     const user = await User.findById(req.user.id);
-    await sendPushNotification(req.body.receiverId, `${user.name} sent an attachment.`, 'message', user, user._id);
+    await sendPushNotification(req.body.receiverId, `${decryptChat(user.name)} sent an attachment.`, 'message', user, user._id);
     
     // Throttling: Only save local notification if there isn't one from this sender in the last 10 mins
     const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
