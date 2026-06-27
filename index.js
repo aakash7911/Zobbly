@@ -1069,7 +1069,13 @@ app.get("/api/chat/conversations", verifyToken, async (req, res) => {
     const usersMap = new Map();
     messages.forEach(msg => {
         const other = msg.senderId._id.toString() === req.user.id ? msg.receiverId : msg.senderId;
-        if (other && !usersMap.has(other._id.toString())) usersMap.set(other._id.toString(), { _id: other._id, name: other.name, photo: other.photo });
+        if (other && !usersMap.has(other._id.toString())) {
+            usersMap.set(other._id.toString(), { 
+                _id: other._id, 
+                name: decryptChat(other.name), 
+                photo: other.photo 
+            });
+        }
     });
     
     // 🔥 CACHE FIX: Android ko list save karne se rokne ke liye
