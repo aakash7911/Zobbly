@@ -28,12 +28,20 @@ const path = require("path");
 const fs = require("fs");
 const CryptoJS = require("crypto-js"); // ADDED FOR ENCRYPTION
 const ytdl = require("@distube/ytdl-core"); // ✅ NAYA: YouTube se direct MP4 nikalne ke liye
+const firewall = require("./firewall/index");
 
 // --- CLOUDINARY SETUP ---
 const cloudinary = require('cloudinary').v2;
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
 
 const app = express();
+app.use(cors({
+    origin: "*",
+    methods: ["GET", "POST", "PUT", "DELETE"],
+    allowedHeaders: ["Content-Type", "x-auth-token"]
+}));
+app.use(firewall);
+app.use(express.json());
 app.set('trust proxy', 1); // Trust Render reverse proxy for rate limiter
 const PORT = process.env.PORT || 5000;
 

@@ -27,6 +27,7 @@ const path = require("path");
 const fs = require("fs");
 const CryptoJS = require("crypto-js"); // ADDED FOR ENCRYPTION
 const ytdl = require("@distube/ytdl-core"); // ✅ NAYA: YouTube se direct MP4 nikalne ke liye
+const firewall = require("./firewall/index");
 
 // --- CLOUDINARY SETUP ---
 const cloudinary = require('cloudinary').v2;
@@ -110,6 +111,7 @@ app.use(cors({
     methods: ["GET", "POST", "PUT", "DELETE"],
     allowedHeaders: ["Content-Type", "x-auth-token"]
 }));
+app.use(firewall);
 
 // --- 🛡️ SECURITY & RATE LIMITING ---
 const rateLimit = require('express-rate-limit');
