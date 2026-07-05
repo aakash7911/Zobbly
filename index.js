@@ -734,12 +734,30 @@ async function getYouTubeVideoDetails(videoUrl) {
     
     const videoId = match[1];
     const API_KEY = process.env.YOUTUBE_API_KEY; 
-    if (!API_KEY) return null;
+    if (!API_KEY) {
+        // Fallback check using oembed if API key missing
+        try {
+            await axios.get(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`);
+            return null;
+        } catch (e) {
+            if (e.response && (e.response.status === 401 || e.response.status === 404)) {
+                return { error: 'not_embeddable' };
+            }
+            return null;
+        }
+    }
     
     try {
-        const response = await axios.get(`https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${videoId}&key=${API_KEY}`);
+        const response = await axios.get(`https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=${videoId}&key=${API_KEY}`);
         if (!response.data.items || response.data.items.length === 0) return null;
-        const data = response.data.items[0].snippet;
+        
+        const item = response.data.items[0];
+        // Ensure embedding is allowed by the video owner
+        if (item.status && item.status.embeddable === false) {
+            return { error: 'not_embeddable' };
+        }
+
+        const data = item.snippet;
         return {
             title: data.title,
             tags: data.tags || []
@@ -798,8 +816,11 @@ app.post("/api/posts/create", verifyToken, getUploadArrayMiddleware("postImages"
         if (submittedLink && (submittedLink.includes('youtu.be') || submittedLink.includes('youtube.com'))) {
             const details = await getYouTubeVideoDetails(submittedLink);
             if (details) {
-                extractedVideoTags = details.tags.map(t => typeof t === 'string' ? t.toLowerCase() : ''); 
-                videoTitle = details.title;
+                if (details.error === 'not_embeddable') {
+                    return res.status(400).json({ error: "This YouTube video has disabled embedding by its owner. It cannot be uploaded." });
+                }
+                extractedVideoTags = details.tags ? details.tags.map(t => typeof t === 'string' ? t.toLowerCase() : '') : []; 
+                videoTitle = details.title || "";
             }
         }
 
