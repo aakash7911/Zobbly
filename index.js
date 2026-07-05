@@ -263,6 +263,14 @@ const loginAttemptSchema = new mongoose.Schema({
 });
 const LoginAttempt = mongoose.model("LoginAttempt", loginAttemptSchema);
 
+// --- OTP ATTEMPT SCHEMA (Block after 10 failed tries) ---
+const otpAttemptSchema = new mongoose.Schema({
+    email: { type: String, required: true, unique: true },
+    attempts: { type: Number, default: 0 },
+    lockUntil: { type: Date }
+});
+const OtpAttempt = mongoose.model("OtpAttempt", otpAttemptSchema);
+
 // --- 🔥 SMART PUSH NOTIFICATION HELPER (Updated for New Android Versions) ---
 const sendPushNotification = async (receiverId, bodyText, type, senderData, relatedId = "", postImage = "") => {
     console.log(`🔔 Preparing Notification for UserID: ${receiverId}`); // DEBUG
@@ -373,11 +381,26 @@ app.post("/api/register", async (req, res) => {
             return res.status(400).json({ error: "Invalid country selected" });
         }
 
+        let attempt = await OtpAttempt.findOne({ email });
+        if (attempt && attempt.lockUntil && attempt.lockUntil > Date.now()) {
+            return res.status(403).json({ error: "You are blocked for 24 hours due to too many incorrect OTP attempts." });
+        }
+
         const validOtp = await Otp.findOne({ email });
         if (!validOtp || validOtp.otp !== otp) {
+            if (!attempt) {
+                attempt = new OtpAttempt({ email, attempts: 1 });
+            } else {
+                attempt.attempts += 1;
+                if (attempt.attempts >= 10) {
+                    attempt.lockUntil = new Date(Date.now() + 24 * 60 * 60 * 1000); // Lock for 24 hours
+                }
+            }
+            await attempt.save();
             console.log("❌ Register Failed: Invalid OTP");
             return res.status(400).json({ error: "Invalid OTP" });
         }
+        await OtpAttempt.deleteOne({ email });
 
         const finalUsername = username || email.split('@')[0] + Math.floor(Math.random() * 1000);
         if (await User.findOne({ $or: [{ email }, { username: finalUsername }] })) {
@@ -456,14 +479,14 @@ app.post("/api/send-otp", otpLimiter, async (req, res) => {
     try {
         const { email, type } = req.body;
 
-        // 🔒 STRICT DAILY OTP LIMIT CHECK (Max 4 per day)
+        // 🔒 STRICT DAILY OTP LIMIT CHECK (Max 5 per day)
         const today = new Date().toISOString().split('T')[0];
         let dailyLimit = await OtpLimit.findOne({ email, date: today });
         
         if (dailyLimit) {
-            if (dailyLimit.count >= 4) {
+            if (dailyLimit.count >= 5) {
                 console.log(`❌ OTP Blocked: Daily limit reached for ${email}`);
-                return res.status(429).json({ error: "Daily limit reached. You can only request 4 OTPs per day." });
+                return res.status(429).json({ error: "Daily limit reached. You can only request 5 OTPs per day." });
             }
             dailyLimit.count += 1;
             await dailyLimit.save();
@@ -502,11 +525,33 @@ app.post("/api/send-otp", otpLimiter, async (req, res) => {
 app.post("/api/verify-otp", async (req, res) => {
     try {
         const { email, otp } = req.body;
+        
+        let attempt = await OtpAttempt.findOne({ email });
+        if (attempt && attempt.lockUntil && attempt.lockUntil > Date.now()) {
+            return res.status(403).json({ error: "You are blocked for 24 hours due to too many incorrect OTP attempts." });
+        }
+
         const tempOtp = await Otp.findOne({ email });
-        if (tempOtp && tempOtp.otp === otp) return res.json({ message: "Verified" });
+        if (tempOtp && tempOtp.otp === otp) {
+            await OtpAttempt.deleteOne({ email });
+            return res.json({ message: "Verified" });
+        }
 
         const user = await User.findOne({ email });
-        if (user && String(user.otp) === String(otp)) return res.json({ message: "Verified" });
+        if (user && String(user.otp) === String(otp)) {
+            await OtpAttempt.deleteOne({ email });
+            return res.json({ message: "Verified" });
+        }
+
+        if (!attempt) {
+            attempt = new OtpAttempt({ email, attempts: 1 });
+        } else {
+            attempt.attempts += 1;
+            if (attempt.attempts >= 10) {
+                attempt.lockUntil = new Date(Date.now() + 24 * 60 * 60 * 1000); // Lock for 24 hours
+            }
+        }
+        await attempt.save();
 
         return res.status(400).json({ error: "Invalid OTP" });
     } catch (err) { res.status(500).json({ error: "Server Error" }); }
