@@ -778,7 +778,7 @@ app.post('/api/user/report/:id', verifyToken, async (req, res) => {
         const targetUser = await User.findById(req.params.id);
         if (!targetUser) return res.status(404).json({ error: "User not found" });
 
-        if (targetUser.reportedBy && targetUser.reportedBy.includes(req.user.id)) {
+        if (targetUser.reportedBy && targetUser.reportedBy.some(id => id.toString() === req.user.id)) {
             return res.status(400).json({ error: "You have already reported this account. If you don't want to see their videos, you can block it." });
         }
 
