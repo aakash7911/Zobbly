@@ -775,14 +775,30 @@ app.put('/api/user/block/:id', verifyToken, async (req, res) => {
 
 app.post('/api/user/report/:id', verifyToken, async (req, res) => {
     try {
-        const targetUser = await User.findById(req.params.id);
-        if (!targetUser) return res.status(404).json({ error: "User not found" });
+        let targetUserId = req.params.id;
+        let targetUser = await User.findById(targetUserId);
+
+        // If not a user, maybe it's a postId?
+        if (!targetUser) {
+            const post = await mongoose.model("Post").findById(req.params.id);
+            if (post) {
+                targetUserId = post.userId;
+                targetUser = await User.findById(targetUserId);
+                
+                // Also add reporter to post's reportedBy array
+                if (!post.reportedBy.some(id => id.toString() === req.user.id)) {
+                    await mongoose.model("Post").findByIdAndUpdate(req.params.id, { $push: { reportedBy: req.user.id } });
+                }
+            }
+        }
+
+        if (!targetUser) return res.status(404).json({ error: "User or Post not found" });
 
         if (targetUser.reportedBy && targetUser.reportedBy.some(id => id.toString() === req.user.id)) {
             return res.status(400).json({ error: "You have already reported this account. If you don't want to see their videos, you can block it." });
         }
 
-        await User.findByIdAndUpdate(req.params.id, { 
+        await User.findByIdAndUpdate(targetUserId, { 
             $inc: { reportCount: 1 },
             $push: { reportedBy: req.user.id }
         });
