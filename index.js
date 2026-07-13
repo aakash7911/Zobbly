@@ -184,6 +184,7 @@ const userSchema = new mongoose.Schema({
     otp: { type: String }, otpExpires: { type: Date },
     experience: [{ company: String, role: String, year: String }],
     reportCount: { type: Number, default: 0 },
+    reportedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     followers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     following: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
@@ -774,7 +775,17 @@ app.put('/api/user/block/:id', verifyToken, async (req, res) => {
 
 app.post('/api/user/report/:id', verifyToken, async (req, res) => {
     try {
-        await User.findByIdAndUpdate(req.params.id, { $inc: { reportCount: 1 } });
+        const targetUser = await User.findById(req.params.id);
+        if (!targetUser) return res.status(404).json({ error: "User not found" });
+
+        if (targetUser.reportedBy && targetUser.reportedBy.includes(req.user.id)) {
+            return res.status(400).json({ error: "You have already reported this account. If you don't want to see their videos, you can block it." });
+        }
+
+        await User.findByIdAndUpdate(req.params.id, { 
+            $inc: { reportCount: 1 },
+            $push: { reportedBy: req.user.id }
+        });
         res.json({ message: "Reported" });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
