@@ -107,12 +107,12 @@ const getUploadArrayMiddleware = (fieldName, maxCount) => {
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(cors({
-    origin: "*",
+    origin: process.env.FRONTEND_URL || "*",
     methods: ["GET", "POST", "PUT", "DELETE"],
     allowedHeaders: ["Content-Type", "x-auth-token"]
 }));
 app.use(firewall);
-
+app.use(express.json({ limit: '2mb' }));
 // --- 🛡️ SECURITY & RATE LIMITING ---
 const rateLimit = require('express-rate-limit');
 
@@ -711,14 +711,19 @@ app.get("/api/user/following/:id", verifyToken, async (req, res) => {
 
 app.put("/api/user/update", verifyToken, async (req, res) => {
     try {
-        const updateData = { ...req.body };
+        const { name, headline, country, language, experience } = req.body;
+        const updateData = {};
         
-        if (updateData.name && updateData.name.length > 30) {
-            return res.status(400).json({ error: "Name cannot exceed 30 characters" });
+        if (name) {
+            if (name.length > 30) return res.status(400).json({ error: "Name cannot exceed 30 characters" });
+            updateData.name = encryptChat(name);
         }
         
-        if (updateData.name) updateData.name = encryptChat(updateData.name);
-        if (updateData.headline) updateData.headline = encryptChat(updateData.headline);
+        if (headline) updateData.headline = encryptChat(headline);
+        if (country) updateData.country = country;
+        if (language) updateData.language = language;
+        if (experience) updateData.experience = experience;
+
         await User.findByIdAndUpdate(req.user.id, updateData); 
         res.json({ message: "Updated" }); 
     } catch (e) { res.status(500).json({ error: "Error" }); }
@@ -733,7 +738,9 @@ app.post("/api/user/upload-photo", verifyToken, getUploadMiddleware("photo"), as
 
 app.get("/api/search", verifyToken, async (req, res) => {
     try {
-        const query = (req.query.q || "").toLowerCase();
+        let queryRaw = req.query.q || "";
+        if (Array.isArray(queryRaw)) queryRaw = queryRaw[0];
+        const query = String(queryRaw).toLowerCase();
         const allUsers = await User.find({}).select("name photo username");
         const matchedUsers = allUsers.filter(u => {
             const decName = decryptChat(u.name) || "";
