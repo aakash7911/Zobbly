@@ -1398,18 +1398,21 @@ app.get("/api/user/fcm-token-update-manual", async (req, res) => {
 // ===================================================================
 app.post("/api/admin/add-youtube-reel", async (req, res) => {
     try {
-        const { youtubeUrl, title } = req.body;
+        const { youtubeUrl, title, username, category } = req.body;
 
         if (!youtubeUrl) {
             return res.status(400).json({ error: "YouTube URL is required!" });
         }
 
+        const targetUsername = username || "zobbly.com";
+        const postCategory = category || "youtube_reel";
+
         const zobblyUser = await User.findOne({ 
-            $or: [{ username: "zobbly.com" }, { email: "zobbly.com" }, { name: "zobbly.com" }] 
+            $or: [{ username: targetUsername }, { email: targetUsername }, { name: targetUsername }] 
         });
 
         if (!zobblyUser) {
-            return res.status(404).json({ error: "User 'zobbly.com' nahi mila!" });
+            return res.status(404).json({ error: `User '${targetUsername}' nahi mila!` });
         }
 
         // YouTube Link se ID nikalna
@@ -1432,12 +1435,13 @@ app.post("/api/admin/add-youtube-reel", async (req, res) => {
         const contentLower = (title || "Must Watch Zobbly Reel! 🔥").toLowerCase();
         const extractedKeywords = keywordsList.filter(kw => contentLower.includes(kw));
 
+        const defaultTitle = postCategory === "news" ? "Latest Zobbly News! 📰" : "Must Watch Zobbly Reel! 🔥";
         const newPost = new Post({
             userId: zobblyUser._id,
-            content: title || "Must Watch Zobbly Reel! 🔥",
+            content: title || defaultTitle,
             image: "", 
             video: embedUrl, 
-            category: "youtube_reel", // 👈 Frontend ko batane ke liye ki ye YouTube ki video hai
+            category: postCategory,
             keywords: extractedKeywords
         });
 
