@@ -35,6 +35,43 @@ const cloudinary = require('cloudinary').v2;
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
 
 const app = express();
+
+const http = require('http');
+const { Server } = require('socket.io');
+
+const server = http.createServer(app);
+const io = new Server(server, {
+    cors: {
+        origin: "*",
+        methods: ["GET", "POST"]
+    }
+});
+
+const userSockets = new Map();
+
+io.on('connection', (socket) => {
+    socket.on('register', (userId) => {
+        if (userId) {
+            userSockets.set(userId, socket.id);
+            console.log(`🔌 User connected to Socket: ${userId}`);
+        }
+    });
+
+    socket.on('disconnect', () => {
+        for (let [key, value] of userSockets.entries()) {
+            if (value === socket.id) {
+                userSockets.delete(key);
+                break;
+            }
+        }
+    });
+});
+
+app.use((req, res, next) => {
+    req.io = io;
+    req.userSockets = userSockets;
+    next();
+});
 app.use(cors({
     origin: process.env.FRONTEND_URL || "*",
     methods: ["GET", "POST", "PUT", "DELETE"],
@@ -1229,7 +1266,15 @@ app.post("/api/messages", verifyToken, async (req, res) => {
     const { receiverId, content } = req.body;
     const securedContent = encryptChat(content);
 
-    await new Message({ senderId: req.user.id, receiverId, content: securedContent }).save();
+    const newMessage = await new Message({ senderId: req.user.id, receiverId, content: securedContent }).save();
+
+    if (req.userSockets && req.userSockets.has(receiverId)) {
+        const emittedMessage = {
+            _id: newMessage._id, senderId: newMessage.senderId, receiverId: newMessage.receiverId,
+            content: content, type: newMessage.type, fileUrl: newMessage.fileUrl, createdAt: newMessage.createdAt, reaction: newMessage.reaction || ""
+        };
+        req.io.to(req.userSockets.get(receiverId)).emit("receiveMessage", emittedMessage);
+    }
 
     const user = await User.findById(req.user.id);
     await sendPushNotification(receiverId, `${decryptChat(user.name)}: sent a secure message.`, 'message', user, user._id);
@@ -1280,8 +1325,15 @@ app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), a
     // 🔥 PRODUCTION PATCH: Cloudinary raw path secured via AES-Obfuscation before hitting MongoDB
     const securedFileUrl = encryptChat(req.file.path);
     
-    await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: securedFileUrl }).save();
-    
+    const newMessage = await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: securedFileUrl }).save();
+
+    if (req.userSockets && req.userSockets.has(req.body.receiverId)) {
+        const emittedMessage = {
+            _id: newMessage._id, senderId: newMessage.senderId, receiverId: newMessage.receiverId,
+            content: "", type: newMessage.type, fileUrl: req.file.path, createdAt: newMessage.createdAt, reaction: newMessage.reaction || ""
+        };
+        req.io.to(req.userSockets.get(req.body.receiverId)).emit("receiveMessage", emittedMessage);
+    }
     // Notification logic intact
     const user = await User.findById(req.user.id);
     await sendPushNotification(req.body.receiverId, `${decryptChat(user.name)} sent an attachment.`, 'message', user, user._id);
@@ -1405,4 +1457,4 @@ app.post("/api/admin/add-youtube-reel", async (req, res) => {
 });
 
 
-app.listen(PORT, () => console.log(`🚀 Zobbly Server Running on Port ${PORT}`));
+server.listen(PORT, () => console.log(`🚀 Zobbly Server Running on Port ${PORT}`));
