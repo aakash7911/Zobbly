@@ -364,10 +364,17 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
                     notificationCount: 1
                 } 
             },
-            data: { type, relatedId: relatedId ? relatedId.toString() : "", click_action: "FLUTTER_NOTIFICATION_CLICK" }
+            data: { 
+                type, 
+                relatedId: relatedId ? relatedId.toString() : "", 
+                senderName: senderName || "",
+                senderId: (senderData && senderData._id) ? senderData._id.toString() : "",
+                senderImage: bigPictureUrl || "",
+                click_action: "FLUTTER_NOTIFICATION_CLICK" 
+            }
         };
 
-        if (bigPictureUrl && bigPictureUrl.startsWith("http")) {
+        if (bigPictureUrl && bigPictureUrl.startsWith("http") && type !== 'message') {
             payload.notification.image = bigPictureUrl;
             payload.android.notification.imageUrl = bigPictureUrl; // Android specific image
         }
