@@ -1424,14 +1424,19 @@ app.post("/api/admin/add-youtube-reel", async (req, res) => {
 
         // YouTube Link se ID nikalna
         let videoId = "";
-        if (youtubeUrl.includes("shorts/")) {
-            videoId = youtubeUrl.split("shorts/")[1].split("?")[0];
-        } else if (youtubeUrl.includes("v=")) {
-            videoId = youtubeUrl.split("v=")[1].split("&")[0];
-        } else if (youtubeUrl.includes("youtu.be/")) {
-            videoId = youtubeUrl.split("youtu.be/")[1].split("?")[0];
+        const url = youtubeUrl.trim();
+        if (url.includes("shorts/")) {
+            videoId = url.split("shorts/")[1].split("?")[0].split("&")[0];
+        } else if (url.includes("live/")) {
+            videoId = url.split("live/")[1].split("?")[0].split("&")[0];
+        } else if (url.includes("v=")) {
+            videoId = url.split("v=")[1].split("&")[0];
+        } else if (url.includes("youtu.be/")) {
+            videoId = url.split("youtu.be/")[1].split("?")[0].split("&")[0];
+        } else if (url.includes("embed/")) {
+            videoId = url.split("embed/")[1].split("?")[0].split("&")[0];
         } else {
-            videoId = youtubeUrl;
+            videoId = url;
         }
 
         // ✅ SAFE TAREQA: YouTube Embed URL taiyar karna
