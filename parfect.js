@@ -56,10 +56,19 @@ io.on('connection', (socket) => {
         }
     });
 
-    socket.on('disconnect', () => {
-        for (let [key, value] of userSockets.entries()) {
-            if (value === socket.id) {
-                userSockets.delete(key);
+    socket.on("disconnect", async () => {
+        console.log(`User disconnected: ${socket.id}`);
+        // Remove the disconnected socket
+        for (let [userId, socketId] of userSockets.entries()) {
+            if (socketId === socket.id) {
+                userSockets.delete(userId);
+                // Update database so they appear offline instantly
+                try {
+                    const User = mongoose.model('User');
+                    await User.findByIdAndUpdate(userId, { lastActive: new Date(Date.now() - 30000) }); // Set 30 seconds in the past to ensure offline status
+                } catch (err) {
+                    console.error("Error updating offline status:", err);
+                }
                 break;
             }
         }
