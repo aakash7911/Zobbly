@@ -352,19 +352,9 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
         console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
 
        const payload = {
-            notification: { title, body: bodyText },
-            android: { 
-                notification: { 
-                    icon: 'stock_ticker_update', 
-                    color: '#7e22ce',
-                    channelId: 'zobbly_alert_channel',
-                    sound: 'default', 
-                    defaultSound: true,
-                    defaultVibrateTimings: true,
-                    notificationCount: 1
-                } 
-            },
             data: { 
+                title,
+                body: bodyText,
                 type, 
                 relatedId: relatedId ? relatedId.toString() : "", 
                 senderName: senderName || "",
