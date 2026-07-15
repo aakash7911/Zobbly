@@ -363,7 +363,8 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
                 relatedId: relatedId ? relatedId.toString() : "", 
                 senderName: senderName || "",
                 senderId: (senderData && senderData._id) ? senderData._id.toString() : "",
-                senderImage: bigPictureUrl || "",
+                senderImage: senderPhotoUrl || "",
+                postImage: (postImage && postImage !== "") ? formatUrl(postImage) : "",
                 click_action: "FLUTTER_NOTIFICATION_CLICK" 
             }
         };
