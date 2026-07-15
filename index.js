@@ -362,6 +362,9 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
                 senderImage: senderPhotoUrl || "",
                 postImage: (postImage && postImage !== "") ? formatUrl(postImage) : "",
                 click_action: "FLUTTER_NOTIFICATION_CLICK" 
+            },
+            android: {
+                priority: 'high'
             }
         };
 
