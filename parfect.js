@@ -318,11 +318,11 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
             return;
         }
 
-        // --- ONLINE STATUS CHECK ---
-        // If the user's lastActive was within the last 20 seconds, they have the app OPEN.
-        const isOnline = receiver.lastActive && (Date.now() - receiver.lastActive.getTime() < 20000);
+        // --- LIVE ONLINE STATUS CHECK ---
+        // If the user has an active socket connection, they have the app OPEN.
+        const isOnline = typeof userSockets !== 'undefined' && userSockets.has(receiverId.toString());
         if (isOnline) {
-            console.log(`⚠️ Notification Skipped: ${receiver.name} is currently ONLINE in the app.`);
+            console.log(`⚠️ Notification Skipped: ${receiver.name} is currently LIVE in the app.`);
             return;
         }
 
