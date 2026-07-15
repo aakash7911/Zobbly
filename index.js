@@ -349,6 +349,11 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
         if (type === 'message') title = senderName;
         if (type === 'post') title = `New Post from ${senderName}`;
 
+        let replyToken = "";
+        if (type === 'message') {
+            replyToken = jwt.sign({ id: receiverId.toString() }, process.env.JWT_SECRET);
+        }
+
         console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
 
        const payload = {
@@ -361,6 +366,7 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
                 senderId: (senderData && senderData._id) ? senderData._id.toString() : "",
                 senderImage: senderPhotoUrl || "",
                 postImage: (postImage && postImage !== "") ? formatUrl(postImage) : "",
+                replyToken,
                 click_action: "FLUTTER_NOTIFICATION_CLICK" 
             },
             android: {
@@ -1278,7 +1284,7 @@ app.post("/api/messages", verifyToken, async (req, res) => {
     }
 
     const user = await User.findById(req.user.id);
-    await sendPushNotification(receiverId, `${decryptChat(user.name)}: sent a secure message.`, 'message', user, user._id);
+    await sendPushNotification(receiverId, content, 'message', user, user._id);
     
     // Throttling: Only save local notification if there isn't one from this sender in the last 10 mins
     const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
