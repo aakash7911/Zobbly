@@ -391,11 +391,6 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
             }
         };
 
-        if (bigPictureUrl && bigPictureUrl.startsWith("http") && type !== 'message') {
-            payload.notification.image = bigPictureUrl;
-            payload.android.notification.imageUrl = bigPictureUrl; // Android specific image
-        }
-
         const response = await admin.messaging().send({ token: receiver.fcmToken, ...payload });
         console.log(`✅ Notification Sent Successfully! MessageID: ${response}`);
     } catch (error) {
