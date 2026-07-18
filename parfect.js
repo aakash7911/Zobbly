@@ -367,7 +367,7 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
 
         console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
 
-       const payload = {
+        const payload = {
             data: { 
                 title,
                 body: bodyText,
@@ -380,19 +380,10 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
                 replyToken,
                 click_action: "FLUTTER_NOTIFICATION_CLICK" 
             },
-            notification: {
-                title: title,
-                body: bodyText
-            },
             android: {
                 priority: 'high'
             }
         };
-
-        if (bigPictureUrl && bigPictureUrl.startsWith("http") && type !== 'message') {
-            payload.notification.image = bigPictureUrl;
-            payload.android.notification = { imageUrl: bigPictureUrl }; 
-        }
 
         const response = await admin.messaging().send({ token: receiver.fcmToken, ...payload });
         console.log(`✅ Notification Sent Successfully! MessageID: ${response}`);
