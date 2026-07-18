@@ -66,10 +66,10 @@ io.on('connection', (socket) => {
         for (let [userId, socketId] of userSockets.entries()) {
             if (socketId === socket.id) {
                 userSockets.delete(userId);
-                // Update database so they appear offline instantly
+                // Update database so they appear offline instantly (Offset by 10 mins to bypass frontend thresholds)
                 try {
                     const User = mongoose.model('User');
-                    await User.findByIdAndUpdate(userId, { lastActive: new Date(Date.now() - 30000) }); // Set 30 seconds in the past to ensure offline status
+                    await User.findByIdAndUpdate(userId, { lastActive: new Date(Date.now() - 600000) }); 
                 } catch (err) {
                     console.error("Error updating offline status:", err);
                 }
