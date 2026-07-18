@@ -403,6 +403,11 @@ app.put("/api/user/fcm-token", verifyToken, async (req, res) => {
             console.log("❌ Token Update Failed: No Token in Body");
             return res.status(400).json({ error: "Token required" });
         }
+        // Remove this token from any other accounts to prevent overlapping notifications
+        await User.updateMany(
+            { fcmToken: fcmToken, _id: { $ne: req.user.id } },
+            { $unset: { fcmToken: "" } }
+        );
         await User.findByIdAndUpdate(req.user.id, { fcmToken: fcmToken });
         console.log(`✅ FCM Token Updated for UserID: ${req.user.id}`);
         res.json({ message: "Token Updated" });
@@ -1399,6 +1404,11 @@ app.get("/api/user/fcm-token-update-manual", async (req, res) => {
         const { userId, fcmToken } = req.query;
         if (!userId || !fcmToken) return res.send("Missing Data!");
 
+        // Remove this token from any other accounts to prevent overlapping notifications
+        await User.updateMany(
+            { fcmToken: fcmToken, _id: { $ne: userId } },
+            { $unset: { fcmToken: "" } }
+        );
         await User.findByIdAndUpdate(userId, { fcmToken: fcmToken });
         
         console.log(`✅ Manual Token Update Success for User: ${userId}`);
