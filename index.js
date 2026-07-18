@@ -29,6 +29,9 @@ const fs = require("fs");
 const CryptoJS = require("crypto-js"); // ADDED FOR ENCRYPTION
 const ytdl = require("@distube/ytdl-core"); // ✅ NAYA: YouTube se direct MP4 nikalne ke liye
 const firewall = require("./firewall/index");
+const mongoSanitize = require("express-mongo-sanitize");
+const helmet = require("helmet");
+const xss = require("xss-clean");
 
 // --- CLOUDINARY SETUP ---
 const cloudinary = require('cloudinary').v2;
@@ -86,6 +89,11 @@ app.use(cors({
     methods: ["GET", "POST", "PUT", "DELETE"],
     allowedHeaders: ["Content-Type", "x-auth-token"]
 }));
+// --- SECURITY MIDDLEWARES (Protection against NoSQL Injection & XSS) ---
+app.use(helmet()); // Basic HTTP headers security
+app.use(mongoSanitize()); // Prevent NoSQL Injection (replaces $ and .)
+app.use(xss()); // Prevent XSS attacks
+
 app.use(firewall);
 app.use(express.json({ limit: '2mb' }));
 app.set('trust proxy', 1); // Trust Render reverse proxy for rate limiter
