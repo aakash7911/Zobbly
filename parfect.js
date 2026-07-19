@@ -43,8 +43,8 @@ const { Server } = require('socket.io');
 
 const server = http.createServer(app);
 const io = new Server(server, {
-    pingInterval: 15000,  // Ping every 15 seconds
-    pingTimeout: 10000,   // Disconnect if no pong in 10 seconds
+    pingInterval: 5000,   // Ping every 5 seconds
+    pingTimeout: 7000,    // Disconnect if no pong in 7 seconds
     cors: {
         origin: "*",
         methods: ["GET", "POST"]
