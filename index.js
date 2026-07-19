@@ -44,6 +44,8 @@ const { Server } = require('socket.io');
 
 const server = http.createServer(app);
 const io = new Server(server, {
+    pingInterval: 600000, // 10 minutes ping interval
+    pingTimeout: 600000,  // 10 minutes timeout
     cors: {
         origin: "*",
         methods: ["GET", "POST"]
