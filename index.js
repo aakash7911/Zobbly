@@ -238,6 +238,10 @@ const userSchema = new mongoose.Schema({
     followers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     following: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     savedClasses: [{ type: mongoose.Schema.Types.ObjectId, ref: "Post" }],
+    playlists: [{
+        name: { type: String, required: true },
+        posts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Post' }]
+    }],
     lastActive: { type: Date, default: Date.now },
     reelShareFreq: { type: Map, of: Number, default: {} }
 }, { timestamps: true });
@@ -944,6 +948,56 @@ app.post('/api/user/remove-class', verifyToken, async (req, res) => {
         if (!postId) return res.status(400).json({ success: false, message: "postId required" });
         await User.findByIdAndUpdate(req.user.id, { $pull: { savedClasses: postId } });
         res.json({ success: true, message: "Class removed successfully" });
+    } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+// --- PLAYLISTS ---
+app.get('/api/user/playlists', verifyToken, async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id).populate('playlists.posts');
+        res.json({ success: true, data: user.playlists });
+    } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+app.post('/api/user/playlists/create', verifyToken, async (req, res) => {
+    try {
+        const { name, postId } = req.body;
+        if (!name) return res.status(400).json({ success: false, message: "Playlist name is required" });
+        
+        const newPlaylist = { name, posts: postId ? [postId] : [] };
+        const user = await User.findByIdAndUpdate(
+            req.user.id,
+            { $push: { playlists: newPlaylist } },
+            { new: true }
+        ).populate('playlists.posts');
+        
+        res.json({ success: true, message: "Playlist created successfully", data: user.playlists });
+    } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+app.post('/api/user/playlists/toggle', verifyToken, async (req, res) => {
+    try {
+        const { playlistId, postId } = req.body;
+        if (!playlistId || !postId) return res.status(400).json({ success: false, message: "playlistId and postId are required" });
+        
+        const user = await User.findById(req.user.id);
+        if (!user) return res.status(404).json({ success: false, message: "User not found" });
+        
+        const playlist = user.playlists.id(playlistId);
+        if (!playlist) return res.status(404).json({ success: false, message: "Playlist not found" });
+        
+        const postIndex = playlist.posts.indexOf(postId);
+        let action = "";
+        if (postIndex > -1) {
+            playlist.posts.splice(postIndex, 1);
+            action = "removed";
+        } else {
+            playlist.posts.push(postId);
+            action = "added";
+        }
+        
+        await user.save();
+        res.json({ success: true, message: `Post ${action} successfully`, action });
     } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
 
