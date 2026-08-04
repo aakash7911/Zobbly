@@ -237,6 +237,7 @@ const userSchema = new mongoose.Schema({
     blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     followers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     following: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    savedClasses: [{ type: mongoose.Schema.Types.ObjectId, ref: "Post" }],
     lastActive: { type: Date, default: Date.now },
     reelShareFreq: { type: Map, of: Number, default: {} }
 }, { timestamps: true });
@@ -919,6 +920,32 @@ async function getYouTubeVideoDetails(videoUrl) {
         return null;
     }
 }
+
+// --- MY CLASSES (SAVED CLASSES) ---
+app.get('/api/user/saved-classes', verifyToken, async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id).populate('savedClasses');
+        res.json({ success: true, data: user.savedClasses });
+    } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+app.post('/api/user/save-class', verifyToken, async (req, res) => {
+    try {
+        const { postIds } = req.body;
+        if (!postIds || !Array.isArray(postIds)) return res.status(400).json({ success: false, message: "postIds array required" });
+        await User.findByIdAndUpdate(req.user.id, { $addToSet: { savedClasses: { $each: postIds } } });
+        res.json({ success: true, message: "Classes saved successfully" });
+    } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+app.post('/api/user/remove-class', verifyToken, async (req, res) => {
+    try {
+        const { postId } = req.body;
+        if (!postId) return res.status(400).json({ success: false, message: "postId required" });
+        await User.findByIdAndUpdate(req.user.id, { $pull: { savedClasses: postId } });
+        res.json({ success: true, message: "Class removed successfully" });
+    } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
 
 // --- 🔥 POST CREATION ---
 app.post("/api/posts/create", verifyToken, getUploadArrayMiddleware("postImages", 10), async (req, res) => {
