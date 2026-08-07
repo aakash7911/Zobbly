@@ -988,16 +988,25 @@ app.post('/api/user/playlists/toggle', verifyToken, async (req, res) => {
         
         const postIndex = playlist.posts.indexOf(postId);
         let action = "";
+        let isDeleted = false;
+        
         if (postIndex > -1) {
             playlist.posts.splice(postIndex, 1);
             action = "removed";
+            
+            // Auto delete playlist if no videos remain
+            if (playlist.posts.length === 0) {
+                user.playlists.pull(playlistId);
+                isDeleted = true;
+                action = "removed_and_playlist_deleted";
+            }
         } else {
             playlist.posts.push(postId);
             action = "added";
         }
         
         await user.save();
-        res.json({ success: true, message: `Post ${action} successfully`, action });
+        res.json({ success: true, message: `Post ${action} successfully`, action, playlistDeleted: isDeleted });
     } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
 
