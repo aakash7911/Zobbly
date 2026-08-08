@@ -1608,5 +1608,64 @@ app.post("/api/admin/add-youtube-reel", async (req, res) => {
     }
 });
 
+// 🎬 ADD YOUTUBE POST TO "zobbly.com" ACCOUNT (FEED FORMAT)
+// ===================================================================
+app.post("/api/admin/add-youtube-post", async (req, res) => {
+    try {
+        const { youtubeUrl, title, username, category } = req.body;
+
+        if (!youtubeUrl) {
+            return res.status(400).json({ error: "YouTube URL is required!" });
+        }
+
+        const targetUsername = username || "zobbly.com";
+        const postCategory = category || "general";
+
+        const zobblyUser = await User.findOne({ 
+            $or: [{ username: targetUsername }, { email: targetUsername }, { name: targetUsername }] 
+        });
+
+        if (!zobblyUser) {
+            return res.status(404).json({ error: `User '${targetUsername}' nahi mila!` });
+        }
+
+        // Keyword Extraction Logic
+        const keywordsList = ["love", "farming", "factory", "tech", "music", "dance", "comedy", "sports", "gaming", "news", "education", "motivation"];
+        const contentLower = (title || "Must Watch! 🔥").toLowerCase();
+        const extractedKeywords = keywordsList.filter(kw => contentLower.includes(kw));
+        
+        let videoTitle = title || "Must Watch! 🔥";
+        let extractedVideoTags = [];
+        const details = await getYouTubeVideoDetails(youtubeUrl);
+        if (details) {
+            if (details.error === 'not_embeddable') {
+                return res.status(400).json({ error: "This YouTube video has disabled embedding by its owner. It cannot be uploaded." });
+            }
+            extractedVideoTags = details.tags ? details.tags.map(t => typeof t === 'string' ? t.toLowerCase() : '') : []; 
+            if(!title) videoTitle = details.title || videoTitle;
+        }
+
+        const newPost = new Post({
+            userId: zobblyUser._id,
+            content: encryptChat(videoTitle), // 🔒 Must be encrypted for normal feed
+            image: "", 
+            video: "", 
+            category: postCategory,
+            keywords: extractedKeywords,
+            link: youtubeUrl,
+            videoTitle: videoTitle,
+            videoTags: extractedVideoTags
+        });
+
+        await newPost.save();
+        console.log(`✅ YouTube Post successfully added to Feed!`);
+        res.status(201).json({ message: "Post added successfully!", post: newPost });
+
+    } catch (error) {
+        console.error("❌ Add YouTube Post Error:", error);
+        res.status(500).json({ error: "Server Error" });
+    }
+});
+
 
 server.listen(PORT, () => console.log(`🚀 Zobbly Server Running on Port ${PORT}`));
