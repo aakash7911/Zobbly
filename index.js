@@ -581,7 +581,27 @@ app.post("/api/send-otp", otpLimiter, async (req, res) => {
             sender: { name: "Zobbly", email: process.env.SENDER_EMAIL },
             to: [{ email: email }],
             subject: "Verification Code",
-            htmlContent: `<p>Your code is: <b>${otpCode}</b></p>`
+            htmlContent: `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 10px; background-color: #ffffff;">
+                    <div style="text-align: center; margin-bottom: 20px;">
+                        <h1 style="color: #6C63FF; margin: 0;">Zobbly</h1>
+                    </div>
+                    <div style="background-color: #f9f9f9; padding: 20px; border-radius: 8px; text-align: center;">
+                        <h2 style="color: #333333; margin-top: 0;">Verify Your Account</h2>
+                        <p style="color: #666666; font-size: 16px;">Please use the following verification code to complete your process. This code is valid for 10 minutes.</p>
+                        <div style="margin: 30px 0;">
+                            <span style="font-size: 32px; font-weight: bold; letter-spacing: 5px; color: #6C63FF; background: #e8e6ff; padding: 10px 20px; border-radius: 5px;">${otpCode}</span>
+                        </div>
+                        <p style="color: #999999; font-size: 14px; margin-bottom: 0;">If you didn't request this code, you can safely ignore this email.</p>
+                    </div>
+                    <div style="margin-top: 20px; border-top: 1px solid #eeeeee; padding-top: 15px; text-align: justify;">
+                        <p style="color: #aaaaaa; font-size: 12px; line-height: 1.5; margin: 0;">
+                            <strong>Terms & Conditions:</strong><br>
+                            This OTP is confidential. Zobbly or its representatives will never ask you for this code. Do not share it with anyone. By using our services, you agree to our Terms of Service and Privacy Policy. This is an automatically generated email, please do not reply.
+                        </p>
+                    </div>
+                </div>
+            `
         }, { headers: { "api-key": process.env.BREVO_API_KEY, "content-type": "application/json" } });
 
         console.log("✅ OTP Email Sent Successfully");
