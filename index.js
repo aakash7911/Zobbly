@@ -4,7 +4,7 @@ const admin = require("firebase-admin");
 
 console.log("🚀 Server Starting..."); // DEBUG
 
-// ⚠️ IMPORTANT: Is file ko apne folder me rakhein
+// ⚠️ IMPORTANT: Is file ko apner me rakhein
 try {
     const serviceAccount = require("./zobbly-firebase-adminsdk.json");
     admin.initializeApp({
