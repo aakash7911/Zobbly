@@ -1,5 +1,5 @@
 
-// --- FIREBASE ADMIN SETUP (Required for Push Notifications) ---
+// - FIREBASE ADMIN SETUP (Required for Push Notifications) --
 const admin = require("firebase-admin");
 
 console.log("🚀 Server Starting..."); // DEBUG
