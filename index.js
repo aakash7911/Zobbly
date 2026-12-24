@@ -103,7 +103,7 @@ app.get('/', (req, res) => {
 // ===================================================================
 // 🔐 ZOBBLY HEAVY ENCRYPTION / DECRYPTION LOGIC (Backend Side)
 // ===================================================================
-const { encryptChat, decryptChat } = require('./encryption.js');
+const { encryptChat, decryptChat, evictFromDecryptCache } = require('./encryption.js');
 // ===================================================================
 
 // ===================================================================
@@ -201,22 +201,28 @@ const formatUrl = (url) => {
 };
 
 // ======================= MIDDLEWARE =======================
+const lastActiveUpdateMap = new Map();
 const verifyToken = (req, res, next) => {
-    const token = req.header("x-auth-token");
-    if (!token) {
-        console.log("⚠️ Access Denied: No Token Provided for route:", req.originalUrl);
-        return res.status(401).json({ error: "Access Denied" });
-    }
-    try {
-        const verified = jwt.verify(token, process.env.JWT_SECRET);
-        req.user = verified;
-        // Update Last Active (Background)
-        User.findByIdAndUpdate(verified.id, { lastActive: new Date() }).exec();
-        next();
-    } catch (err) {
-        console.log("❌ Invalid Token Attempt:", err.message);
-        res.status(400).json({ error: "Invalid Token" });
-    }
+    const token = req.header("x-auth-token");
+    if (!token) {
+        console.log("⚠️ Access Denied: No Token Provided for route:", req.originalUrl);
+        return res.status(401).json({ error: "Access Denied" });
+    }
+    try {
+        const verified = jwt.verify(token, process.env.JWT_SECRET);
+        req.user = verified;
+        // Throttle Last Active DB write (at most once per 30s per user)
+        const now = Date.now();
+        const lastWrite = lastActiveUpdateMap.get(verified.id) || 0;
+        if (now - lastWrite > 30000) {
+            lastActiveUpdateMap.set(verified.id, now);
+            User.findByIdAndUpdate(verified.id, { lastActive: new Date(now) }).exec();
+        }
+        next();
+    } catch (err) {
+        console.log("❌ Invalid Token Attempt:", err.message);
+        res.status(400).json({ error: "Invalid Token" });
+    }
 };
 
 // ======================= SCHEMAS =======================
@@ -246,6 +252,7 @@ const userSchema = new mongoose.Schema({
     reelShareFreq: { type: Map, of: Number, default: {} }
 }, { timestamps: true });
 
+userSchema.index({ lastActive: -1 });
 const User = mongoose.model("User", userSchema);
 
 const otpSchema = new mongoose.Schema({
@@ -264,6 +271,8 @@ const notificationSchema = new mongoose.Schema({
     isRead: { type: Boolean, default: false }
 }, { timestamps: true });
 
+notificationSchema.index({ recipient: 1, createdAt: -1 });
+notificationSchema.index({ relatedId: 1 });
 const Notification = mongoose.model("Notification", notificationSchema);
 
 const postSchema = new mongoose.Schema({
@@ -288,6 +297,10 @@ const postSchema = new mongoose.Schema({
     videoTags: [{ type: String }]
 }, { timestamps: true });
 
+postSchema.index({ createdAt: -1 });
+postSchema.index({ userId: 1, createdAt: -1 });
+postSchema.index({ category: 1, createdAt: -1 });
+postSchema.index({ keywords: 1, createdAt: -1 });
 const Post = mongoose.model("Post", postSchema);
 
 const messageSchema = new mongoose.Schema({
@@ -300,6 +313,9 @@ const messageSchema = new mongoose.Schema({
     timestamp: { type: Date, default: Date.now }
 }, { timestamps: true });
 
+messageSchema.index({ senderId: 1, receiverId: 1, timestamp: 1 });
+messageSchema.index({ receiverId: 1, senderId: 1, timestamp: 1 });
+messageSchema.index({ timestamp: -1 });
 const Message = mongoose.model("Message", messageSchema);
 
 // --- OTP RATE LIMIT SCHEMA (Daily Email Tracking) ---
@@ -666,20 +682,47 @@ app.delete("/api/user/delete", verifyToken, async (req, res) => {
     try {
         const userIdString = req.user.id;
         const userObjId = new mongoose.Types.ObjectId(userIdString);
+        const userDoc = await User.findById(userObjId).select("email name headline country").lean();
+
+        // Collect user's posts to cascade-delete references everywhere
+        const userPosts = await Post.find({ userId: userObjId }).select("_id content comments").lean();
+        const postIds = userPosts.map(p => p._id);
+        const postIdStrings = postIds.map(id => id.toString());
+
+        // Evict decrypted strings from memory cache
+        if (userDoc) {
+            evictFromDecryptCache(userDoc.name, userDoc.headline, userDoc.country);
+        }
+        userPosts.forEach(p => {
+            evictFromDecryptCache(p.content);
+            if (Array.isArray(p.comments)) {
+                p.comments.forEach(c => evictFromDecryptCache(c.text, c.userName));
+            }
+        });
         
-        // 1. Remove user from followers and following arrays of other users
+        // 1. Remove user from followers, following, blockedUsers, reportedBy, and deleted posts from savedClasses/playlists
         await User.updateMany(
-            { $or: [{ followers: userObjId }, { following: userObjId }] },
-            { $pull: { followers: userObjId, following: userObjId } }
+            { $or: [{ followers: userObjId }, { following: userObjId }, { blockedUsers: userObjId }, { reportedBy: userObjId }] },
+            { $pull: { followers: userObjId, following: userObjId, blockedUsers: userObjId, reportedBy: userObjId } }
         );
+        if (postIds.length > 0) {
+            await User.updateMany(
+                { $or: [{ savedClasses: { $in: postIds } }, { "playlists.posts": { $in: postIds } }] },
+                { $pull: { savedClasses: { $in: postIds }, "playlists.$[].posts": { $in: postIds } } }
+            );
+            await User.updateMany(
+                { "playlists.posts": { $size: 0 } },
+                { $pull: { playlists: { posts: { $size: 0 } } } }
+            );
+        }
 
         // 2. Delete all posts by the user
         await Post.deleteMany({ userId: userObjId });
 
-        // 3. Remove user's likes from all posts
+        // 3. Remove user's likes & reports from all posts
         await Post.updateMany(
-            { likes: userObjId },
-            { $pull: { likes: userObjId } }
+            { $or: [{ likes: userObjId }, { reportedBy: userObjId }] },
+            { $pull: { likes: userObjId, reportedBy: userObjId } }
         );
 
         // 4. Remove user's comments from all posts
@@ -688,23 +731,57 @@ app.delete("/api/user/delete", verifyToken, async (req, res) => {
             { $pull: { comments: { userId: userObjId } } }
         );
 
-        // 5. Delete all messages sent or received by the user
+        // 5. Evict and delete all messages sent or received by the user
+        const userMsgs = await Message.find({
+            $or: [{ senderId: userObjId }, { receiverId: userObjId }]
+        }).select("content fileUrl").lean();
+        userMsgs.forEach(m => evictFromDecryptCache(m.content, m.fileUrl));
         await Message.deleteMany({
             $or: [{ senderId: userObjId }, { receiverId: userObjId }]
         });
 
-        // 6. Delete all notifications sent or received by the user
-        await Notification.deleteMany({
-            $or: [{ sender: userObjId }, { recipient: userObjId }]
-        });
+        // 6. Delete all notifications sent or received by the user or referencing deleted posts
+        const notifFilter = [{ sender: userObjId }, { recipient: userObjId }];
+        if (postIdStrings.length > 0) {
+            notifFilter.push({ relatedId: { $in: postIdStrings } });
+        }
+        await Notification.deleteMany({ $or: notifFilter });
 
-        // 7. Finally, delete the user account
+        // 7. Clean up auth/OTP records for this email
+        if (userDoc && userDoc.email) {
+            await Promise.all([
+                Otp.deleteMany({ email: userDoc.email }),
+                OtpLimit.deleteMany({ email: userDoc.email }),
+                LoginAttempt.deleteMany({ email: userDoc.email }),
+                OtpAttempt.deleteMany({ email: userDoc.email })
+            ]);
+        }
+
+        // 8. Finally, delete the user account and tracking map entry
+        lastActiveUpdateMap.delete(userIdString);
         await User.findByIdAndDelete(userObjId);
+
+        if (req.io && postIdStrings.length > 0) {
+            postIdStrings.forEach(pid => req.io.emit("postDeleted", { postId: pid }));
+        }
 
         res.json({ message: "Account and all associated data deleted successfully." });
     } catch (err) {
         console.error("❌ Delete Account Error:", err);
         res.status(500).json({ error: "Failed to delete account" });
+    }
+});
+
+// Lightweight online/last-active status endpoint (avoids loading all posts every poll)
+app.get("/api/user/status/:id", async (req, res) => {
+    try {
+        const targetId = req.params.id;
+        const isOnline = !!(req.userSockets && req.userSockets.has(targetId));
+        const user = await User.findById(targetId).select("lastActive").lean();
+        if (!user) return res.status(404).json({ error: "User not found" });
+        res.json({ lastActive: user.lastActive, isOnline });
+    } catch (err) {
+        res.status(500).json({ error: "Error" });
     }
 });
 // 1. Update share frequency
@@ -1006,7 +1083,7 @@ app.post('/api/user/playlists/toggle', verifyToken, async (req, res) => {
         const playlist = user.playlists.id(playlistId);
         if (!playlist) return res.status(404).json({ success: false, message: "Playlist not found" });
         
-        const postIndex = playlist.posts.indexOf(postId);
+        const postIndex = playlist.posts.findIndex(p => p.toString() === postId.toString());
         let action = "";
         let isDeleted = false;
         
@@ -1027,6 +1104,15 @@ app.post('/api/user/playlists/toggle', verifyToken, async (req, res) => {
         
         await user.save();
         res.json({ success: true, message: `Post ${action} successfully`, action, playlistDeleted: isDeleted });
+    } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+app.post('/api/user/playlists/delete', verifyToken, async (req, res) => {
+    try {
+        const { playlistId } = req.body;
+        if (!playlistId) return res.status(400).json({ success: false, message: "playlistId is required" });
+        await User.findByIdAndUpdate(req.user.id, { $pull: { playlists: { _id: playlistId } } });
+        res.json({ success: true, message: "Playlist deleted successfully" });
     } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
 
@@ -1183,31 +1269,84 @@ app.post("/api/user/preferences", verifyToken, async (req, res) => {
 
 
 
+function decryptPostDoc(p) {
+    if (!p) return p;
+    if (p.content) p.content = decryptChat(p.content);
+    if (p.userId && typeof p.userId === 'object') {
+        if (p.userId.name) p.userId.name = decryptChat(p.userId.name);
+        if (p.userId.country) p.userId.country = decryptChat(p.userId.country);
+    }
+    if (p.comments) {
+        p.comments.forEach(c => {
+            if (c.text) c.text = decryptChat(c.text);
+            if (c.userId && c.userId.name) c.userId.name = decryptChat(c.userId.name);
+            if (c.userName) c.userName = decryptChat(c.userName);
+        });
+    }
+    return p;
+}
+
+app.get("/api/posts/:id", verifyToken, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ error: "Invalid post id" });
+        }
+        const post = await Post.findById(req.params.id)
+            .populate("userId", "name photo username country headline")
+            .populate("comments.userId", "name photo username")
+            .lean();
+        if (!post) return res.status(404).json({ error: "Post not found" });
+        res.json(decryptPostDoc(post));
+    } catch (e) {
+        res.status(500).json({ error: "Error" });
+    }
+});
+
 app.get("/api/posts", verifyToken, async (req, res) => {
-    try {
-        const currentUser = await User.findById(req.user.id);
+    try {
+        const currentUser = await User.findById(req.user.id).select("blockedUsers").lean();
+        const blockedUsers = (currentUser && currentUser.blockedUsers) ? currentUser.blockedUsers : [];
         const prefKeyword = req.query.preferredKeyword;
+        const type = req.query.type; // optional: 'feed' | 'reels'
+        const limitNum = req.query.limit ? Math.min(Math.max(parseInt(req.query.limit, 10) || 40, 1), 200) : 0;
+        const skipNum = req.query.skip ? Math.max(parseInt(req.query.skip, 10) || 0, 0) : 0;
+
+        const baseFilter = { userId: { $nin: blockedUsers } };
+        if (type === 'feed') {
+            baseFilter.category = { $nin: ['reel', 'youtube_reel'] };
+        } else if (type === 'reels') {
+            baseFilter.$or = [
+                { category: { $in: ['reel', 'youtube_reel'] } },
+                { video: { $exists: true, $ne: "" } }
+            ];
+        }
 
         let posts = [];
 
         if (prefKeyword) {
-            const prefPosts = await Post.find({ userId: { $nin: currentUser.blockedUsers }, keywords: prefKeyword })
-                .populate("userId", "name photo username country")
-                .populate("comments.userId", "name photo username")
-                .sort({ createdAt: -1 })
+            let prefQuery = Post.find({ ...baseFilter, keywords: prefKeyword })
+                .populate("userId", "name photo username country headline")
+                .populate("comments.userId", "name photo username")
+                .sort({ createdAt: -1 })
+                .lean();
+            let otherQuery = Post.find({ ...baseFilter, keywords: { $ne: prefKeyword } })
+                .populate("userId", "name photo username country headline")
+                .populate("comments.userId", "name photo username")
+                .sort({ createdAt: -1 })
                 .lean();
 
-            const otherPosts = await Post.find({ userId: { $nin: currentUser.blockedUsers }, keywords: { $ne: prefKeyword } })
-                .populate("userId", "name photo username country")
-                .populate("comments.userId", "name photo username")
-                .sort({ createdAt: -1 })
-                .lean();
+            if (limitNum > 0) {
+                prefQuery = prefQuery.skip(skipNum).limit(limitNum);
+                otherQuery = otherQuery.skip(skipNum).limit(limitNum);
+            }
+
+            const [prefPosts, otherPosts] = await Promise.all([prefQuery, otherQuery]);
 
             let prefIndex = 0;
             let otherIndex = 0;
 
             while (prefIndex < prefPosts.length || otherIndex < otherPosts.length) {
-                let burst = Math.floor(Math.random() * 5) + 4; 
+                let burst = Math.floor(Math.random() * 5) + 4;
                 for (let i = 0; i < burst && prefIndex < prefPosts.length; i++) {
                     posts.push(prefPosts[prefIndex++]);
                 }
@@ -1215,34 +1354,69 @@ app.get("/api/posts", verifyToken, async (req, res) => {
                     posts.push(otherPosts[otherIndex++]);
                 }
             }
+            if (limitNum > 0 && posts.length > limitNum) {
+                posts = posts.slice(0, limitNum);
+            }
         } else {
-            posts = await Post.find({ userId: { $nin: currentUser.blockedUsers } })
-                .populate("userId", "name photo username country")
-                .populate("comments.userId", "name photo username")
-                .sort({ createdAt: -1 })
+            let query = Post.find(baseFilter)
+                .populate("userId", "name photo username country headline")
+                .populate("comments.userId", "name photo username")
+                .sort({ createdAt: -1 })
                 .lean();
+            if (limitNum > 0) {
+                query = query.skip(skipNum).limit(limitNum);
+            }
+            posts = await query;
         }
 
-        posts.forEach(p => {
-            if (p.content) p.content = decryptChat(p.content);
-            if (p.userId && p.userId.name) p.userId.name = decryptChat(p.userId.name);
-            if (p.userId && p.userId.country) p.userId.country = decryptChat(p.userId.country);
-            if (p.comments) {
-                p.comments.forEach(c => {
-                    if (c.text) c.text = decryptChat(c.text);
-                    if (c.userId && c.userId.name) c.userId.name = decryptChat(c.userId.name);
-                    if (c.userName) c.userName = decryptChat(c.userName);
-                });
-            }
-        });
-
+        posts.forEach(decryptPostDoc);
         res.json(posts);
-    } catch (e) { res.status(500).json({ error: "Error" }); }
+    } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
 app.delete("/api/posts/:id", verifyToken, async (req, res) => {
-    await Post.findOneAndDelete({ _id: req.params.id, userId: req.user.id });
-    res.json({ message: "Deleted" });
+    try {
+        const postId = req.params.id;
+        if (!mongoose.Types.ObjectId.isValid(postId)) {
+            return res.status(400).json({ error: "Invalid post id" });
+        }
+        const post = await Post.findOne({ _id: postId, userId: req.user.id });
+        if (!post) {
+            return res.status(404).json({ error: "Post not found or unauthorized" });
+        }
+
+        // Evict decrypted strings from server memory cache
+        evictFromDecryptCache(post.content);
+        if (Array.isArray(post.comments)) {
+            post.comments.forEach(c => evictFromDecryptCache(c.text, c.userName));
+        }
+
+        await Post.findByIdAndDelete(post._id);
+
+        // Cascade-remove all references to this post everywhere on server
+        const postObjId = post._id;
+        await Promise.all([
+            Notification.deleteMany({ relatedId: postId }),
+            User.updateMany(
+                { $or: [{ savedClasses: postObjId }, { "playlists.posts": postObjId }] },
+                { $pull: { savedClasses: postObjId, "playlists.$[].posts": postObjId } }
+            )
+        ]);
+        // Auto-delete any playlists that became empty
+        await User.updateMany(
+            { "playlists.posts": { $size: 0 } },
+            { $pull: { playlists: { posts: { $size: 0 } } } }
+        );
+
+        if (req.io) {
+            req.io.emit("postDeleted", { postId });
+        }
+
+        res.json({ message: "Deleted", postId });
+    } catch (e) {
+        console.error("❌ Post Delete Error:", e);
+        res.status(500).json({ error: "Failed to delete post" });
+    }
 });
 
 // 🔥 LIKE / UNLIKE (Updated for DB Notification + Auto-Delete)
@@ -1295,38 +1469,52 @@ app.post("/api/posts/comment/:id", verifyToken, async (req, res) => {
 
 // 🔥 DELETE COMMENT (Updated for Auto-Delete Notification)
 app.delete("/api/posts/comment/:postId/:commentId", verifyToken, async (req, res) => {
-    try {
-        const post = await Post.findById(req.params.postId);
-        const comment = post.comments.id(req.params.commentId);
-        if(!comment) return res.status(404).json({error: "Comment not found"});
+    try {
+        const post = await Post.findById(req.params.postId);
+        if (!post) return res.status(404).json({ error: "Post not found" });
+        const comment = post.comments.id(req.params.commentId);
+        if (!comment) return res.status(404).json({ error: "Comment not found" });
 
-        if (post.userId.toString() !== req.user.id && comment.userId.toString() !== req.user.id) {
-            return res.status(403).json({ error: "Unauthorized to delete this comment" });
-        }
+        if (post.userId.toString() !== req.user.id && comment.userId.toString() !== req.user.id) {
+            return res.status(403).json({ error: "Unauthorized to delete this comment" });
+        }
 
-        const commentOwnerId = comment.userId;
-        comment.deleteOne();
-        await post.save();
+        const commentOwnerId = comment.userId;
+        evictFromDecryptCache(comment.text, comment.userName);
+        comment.deleteOne();
+        await post.save();
 
-        if (post.userId.toString() !== commentOwnerId.toString()) {
-            await Notification.findOneAndDelete({ recipient: post.userId, sender: commentOwnerId, type: 'comment', relatedId: post._id });
-        }
+        if (post.userId.toString() !== commentOwnerId.toString()) {
+            await Notification.findOneAndDelete({ recipient: post.userId, sender: commentOwnerId, type: 'comment', relatedId: post._id.toString() });
+        }
 
-        res.json(post.comments);
-    } catch (e) { res.status(500).json({ error: "Error" }); }
+        if (req.io) {
+            req.io.emit("commentDeleted", { postId: req.params.postId, commentId: req.params.commentId });
+        }
+
+        const decComments = post.comments.map(c => {
+            const obj = c.toObject();
+            obj.text = decryptChat(obj.text);
+            obj.userName = decryptChat(obj.userName);
+            return obj;
+        });
+
+        res.json(decComments);
+    } catch (e) { res.status(500).json({ error: "Error" }); }
 });
 
 // 🔥 UPDATED NOTIFICATION ROUTE (No-Cache Fix)
 app.get("/api/notifications", verifyToken, async (req, res) => {
-    try {
-        // Browser ko purana data save karne se rokne ke liye strict rules
-        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-        res.set('Expires', '-1');
-        res.set('Pragma', 'no-cache');
+    try {
+        // Browser ko purana data save karne se rokne ke liye strict rules
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.set('Expires', '-1');
+        res.set('Pragma', 'no-cache');
 
-        const notifs = await Notification.find({ recipient: req.user.id })
-            .populate("sender", "name photo")
-            .sort({ createdAt: -1 })
+        const notifs = await Notification.find({ recipient: req.user.id })
+            .populate("sender", "name photo")
+            .sort({ createdAt: -1 })
+            .limit(100)
             .lean();
             
         if (notifs) {
@@ -1334,101 +1522,134 @@ app.get("/api/notifications", verifyToken, async (req, res) => {
                 if (n.sender && n.sender.name) n.sender.name = decryptChat(n.sender.name);
             });
         }
-            
-        res.json(notifs);
-    } catch (e) {
-        res.status(500).json({ error: "Error fetching notifications" });
-    }
+            
+        res.json(notifs);
+    } catch (e) {
+        res.status(500).json({ error: "Error fetching notifications" });
+    }
 });
 
 app.delete('/api/notifications/:id', verifyToken, async (req, res) => {
-    await Notification.findByIdAndDelete(req.params.id);
-    res.json({ msg: "Deleted" });
+    try {
+        const deleted = await Notification.findOneAndDelete({ _id: req.params.id, recipient: req.user.id });
+        if (!deleted) return res.status(404).json({ error: "Notification not found" });
+        if (req.io && req.userSockets && req.userSockets.has(req.user.id)) {
+            req.io.to(req.userSockets.get(req.user.id)).emit("notificationDeleted", { id: req.params.id });
+        }
+        res.json({ msg: "Deleted", id: req.params.id });
+    } catch (e) {
+        res.status(500).json({ error: "Failed to delete notification" });
+    }
 });
 
 // --- CHAT WITH ENCRYPTION & DECRYPTION ---
 app.get("/api/chat/conversations", verifyToken, async (req, res) => {
-    const messages = await Message.find({ $or: [{ senderId: req.user.id }, { receiverId: req.user.id }] }).populate("senderId", "name photo").populate("receiverId", "name photo").sort({ timestamp: -1 });
-    const usersMap = new Map();
-    messages.forEach(msg => {
-        const other = msg.senderId._id.toString() === req.user.id ? msg.receiverId : msg.senderId;
-        if (other && !usersMap.has(other._id.toString())) {
-            usersMap.set(other._id.toString(), { 
-                _id: other._id, 
-                name: decryptChat(other.name), 
-                photo: other.photo 
-            });
-        }
-    });
-    
-    // 🔥 CACHE FIX: Android ko list save karne se rokne ke liye
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.set('Expires', '-1');
-    res.set('Pragma', 'no-cache');
-    
-    res.json(Array.from(usersMap.values()));
+    try {
+        const messages = await Message.find({ $or: [{ senderId: req.user.id }, { receiverId: req.user.id }] })
+            .select("senderId receiverId timestamp")
+            .populate("senderId", "name photo")
+            .populate("receiverId", "name photo")
+            .sort({ timestamp: -1 })
+            .limit(500)
+            .lean();
+        const usersMap = new Map();
+        messages.forEach(msg => {
+            if (!msg.senderId || !msg.receiverId) return;
+            const other = msg.senderId._id.toString() === req.user.id ? msg.receiverId : msg.senderId;
+            if (other && !usersMap.has(other._id.toString())) {
+                usersMap.set(other._id.toString(), {
+                    _id: other._id,
+                    name: decryptChat(other.name),
+                    photo: other.photo
+                });
+            }
+        });
+        
+        // 🔥 CACHE FIX: Android ko list save karne se rokne ke liye
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.set('Expires', '-1');
+        res.set('Pragma', 'no-cache');
+        
+        res.json(Array.from(usersMap.values()));
+    } catch (e) {
+        res.status(500).json({ error: "Error fetching conversations" });
+    }
 });
 
 app.get("/api/messages/:otherId", verifyToken, async (req, res) => {
-    const msgs = await Message.find({ $or: [{ senderId: req.user.id, receiverId: req.params.otherId }, { senderId: req.params.otherId, receiverId: req.user.id }] }).sort({ timestamp: 1 });
+    try {
+        const limitNum = req.query.limit ? Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500) : 200;
+        const msgs = await Message.find({
+            $or: [
+                { senderId: req.user.id, receiverId: req.params.otherId },
+                { senderId: req.params.otherId, receiverId: req.user.id }
+            ]
+        })
+            .sort({ timestamp: -1 })
+            .limit(limitNum)
+            .lean();
+        msgs.reverse();
 
-    const decryptedMsgs = msgs.map(msg => {
-        let cleanContent = msg.content;
-        let cleanFileUrl = msg.fileUrl;
-        
-        // Text message decryption
-        if (msg.type === 'text') {
-            cleanContent = decryptChat(msg.content);
-        }
-        
-        // 🔥 PRODUCTION PATCH: Media Link Auto-Decryption for Frontend Compatibility
-        if ((msg.type === 'image' || msg.type === 'video') && msg.fileUrl) {
-            cleanFileUrl = decryptChat(msg.fileUrl);
-        }
-        
-        return {
-            _id: msg._id, senderId: msg.senderId, receiverId: msg.receiverId,
-            content: cleanContent, type: msg.type, fileUrl: cleanFileUrl, createdAt: msg.createdAt, reaction: msg.reaction || ""
-        };
-    });
+        const decryptedMsgs = msgs.map(msg => {
+            let cleanContent = msg.content;
+            let cleanFileUrl = msg.fileUrl;
+            
+            // Text message decryption
+            if (msg.type === 'text') {
+                cleanContent = decryptChat(msg.content);
+            }
+            
+            // 🔥 PRODUCTION PATCH: Media Link Auto-Decryption for Frontend Compatibility
+            if ((msg.type === 'image' || msg.type === 'video') && msg.fileUrl) {
+                cleanFileUrl = decryptChat(msg.fileUrl);
+            }
+            
+            return {
+                _id: msg._id, senderId: msg.senderId, receiverId: msg.receiverId,
+                content: cleanContent, type: msg.type, fileUrl: cleanFileUrl, createdAt: msg.createdAt, reaction: msg.reaction || ""
+            };
+        });
 
-    // 🔥 CACHE FIX: Android ko order, purani chat save na kare
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.set('Expires', '-1');
-    res.set('Pragma', 'no-cache');
-    res.json(decryptedMsgs);
+        // 🔥 CACHE FIX: Android ko order, purani chat save na kare
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.set('Expires', '-1');
+        res.set('Pragma', 'no-cache');
+        res.json(decryptedMsgs);
+    } catch (e) {
+        res.status(500).json({ error: "Error fetching messages" });
+    }
 });
 
 // 🔥 TEXT MESSAGE (Updated for DB Notification Throttling)
 app.post("/api/messages", verifyToken, async (req, res) => {
-    const { receiverId, content } = req.body;
-    const securedContent = encryptChat(content);
+    const { receiverId, content } = req.body;
+    const securedContent = encryptChat(content);
 
-    const newMessage = await new Message({ senderId: req.user.id, receiverId, content: securedContent }).save();
+    const newMessage = await new Message({ senderId: req.user.id, receiverId, content: securedContent }).save();
 
+    const emittedMessage = {
+        _id: newMessage._id, senderId: newMessage.senderId, receiverId: newMessage.receiverId,
+        content: content, type: newMessage.type, fileUrl: newMessage.fileUrl, createdAt: newMessage.createdAt, reaction: newMessage.reaction || ""
+    };
     if (req.userSockets && req.userSockets.has(receiverId)) {
-        const emittedMessage = {
-            _id: newMessage._id, senderId: newMessage.senderId, receiverId: newMessage.receiverId,
-            content: content, type: newMessage.type, fileUrl: newMessage.fileUrl, createdAt: newMessage.createdAt, reaction: newMessage.reaction || ""
-        };
         req.io.to(req.userSockets.get(receiverId)).emit("receiveMessage", emittedMessage);
     }
 
-    const user = await User.findById(req.user.id);
-    await sendPushNotification(receiverId, content, 'message', user, user._id);
+    const user = await User.findById(req.user.id);
+    await sendPushNotification(receiverId, content, 'message', user, user._id);
     
     // Throttling: Only save local notification if there isn't one from this sender in the last 10 mins
     const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
     const recentNotif = await Notification.findOne({ recipient: receiverId, sender: req.user.id, type: 'message', createdAt: { $gte: tenMinsAgo } });
     if (!recentNotif) {
-        await new Notification({ recipient: receiverId, sender: req.user.id, type: 'message', message: `sent you a message.` }).save();
+        await new Notification({ recipient: receiverId, sender: req.user.id, type: 'message', message: `sent you a message.` }).save();
     }
 
-    // 🔥 CACHE FIX
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.set('Expires', '-1');
-    res.set('Pragma', 'no-cache');
-    res.json({ message: "Sent" });
+    // 🔥 CACHE FIX
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Expires', '-1');
+    res.set('Pragma', 'no-cache');
+    res.json({ message: "Sent", data: emittedMessage });
 });
 
 // 🔥 MESSAGE REACTION (Emoji)
@@ -1456,58 +1677,102 @@ app.put("/api/messages/react/:id", verifyToken, async (req, res) => {
 
 // 🔥 FILE/IMAGE/VIDEO MESSAGE (Upgraded with Encrypted DB Link Protection)
 app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), async (req, res) => {
-    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-    
-    const type = req.file.mimetype.startsWith("video") ? "video" : "image";
-    
-    // 🔥 PRODUCTION PATCH: Cloudinary raw path secured via AES-Obfuscation before hitting MongoDB
-    const securedFileUrl = encryptChat(req.file.path);
-    
-    const newMessage = await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: securedFileUrl }).save();
+    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+    
+    const type = req.file.mimetype.startsWith("video") ? "video" : "image";
+    
+    // 🔥 PRODUCTION PATCH: Cloudinary raw path secured via AES-Obfuscation before hitting MongoDB
+    const securedFileUrl = encryptChat(req.file.path);
+    
+    const newMessage = await new Message({ senderId: req.user.id, receiverId: req.body.receiverId, content: "", type, fileUrl: securedFileUrl }).save();
 
+    const emittedMessage = {
+        _id: newMessage._id, senderId: newMessage.senderId, receiverId: newMessage.receiverId,
+        content: "", type: newMessage.type, fileUrl: req.file.path, createdAt: newMessage.createdAt, reaction: newMessage.reaction || ""
+    };
     if (req.userSockets && req.userSockets.has(req.body.receiverId)) {
-        const emittedMessage = {
-            _id: newMessage._id, senderId: newMessage.senderId, receiverId: newMessage.receiverId,
-            content: "", type: newMessage.type, fileUrl: req.file.path, createdAt: newMessage.createdAt, reaction: newMessage.reaction || ""
-        };
         req.io.to(req.userSockets.get(req.body.receiverId)).emit("receiveMessage", emittedMessage);
     }
-    // Notification logic intact
-    const user = await User.findById(req.user.id);
-    await sendPushNotification(req.body.receiverId, `${decryptChat(user.name)} sent an attachment.`, 'message', user, user._id);
+    // Notification logic intact
+    const user = await User.findById(req.user.id);
+    await sendPushNotification(req.body.receiverId, `${decryptChat(user.name)} sent an attachment.`, 'message', user, user._id);
     
     // Throttling: Only save local notification if there isn't one from this sender in the last 10 mins
     const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000);
     const recentNotif = await Notification.findOne({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', createdAt: { $gte: tenMinsAgo } });
     if (!recentNotif) {
-        await new Notification({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', message: `sent you an attachment.` }).save();
+        await new Notification({ recipient: req.body.receiverId, sender: req.user.id, type: 'message', message: `sent you an attachment.` }).save();
     }
-    
-    // 🔥 CACHE FIX
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.set('Expires', '-1');
-    res.set('Pragma', 'no-cache');
-    res.json({ message: "File Sent" });
+    
+    // 🔥 CACHE FIX
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.set('Expires', '-1');
+    res.set('Pragma', 'no-cache');
+    res.json({ message: "File Sent", data: emittedMessage });
 });
 
-app.delete("/api/messages/:id", verifyToken, async (req, res) => { 
-    await Message.findByIdAndDelete(req.params.id); 
-    
-    // 🔥 CACHE FIX
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.set('Expires', '-1');
-    res.set('Pragma', 'no-cache');
-    res.json({ message: "Deleted" }); 
+app.delete("/api/messages/:id", verifyToken, async (req, res) => {
+    try {
+        const msg = await Message.findById(req.params.id);
+        if (!msg) return res.status(404).json({ error: "Message not found" });
+        const senderId = msg.senderId.toString();
+        const receiverId = msg.receiverId.toString();
+        if (senderId !== req.user.id && receiverId !== req.user.id) {
+            return res.status(403).json({ error: "Unauthorized" });
+        }
+        evictFromDecryptCache(msg.content, msg.fileUrl);
+        await Message.findByIdAndDelete(msg._id);
+
+        if (req.io && req.userSockets) {
+            const payload = { id: req.params.id, senderId, receiverId };
+            if (req.userSockets.has(senderId)) req.io.to(req.userSockets.get(senderId)).emit("messageDeleted", payload);
+            if (req.userSockets.has(receiverId)) req.io.to(req.userSockets.get(receiverId)).emit("messageDeleted", payload);
+        }
+
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.set('Expires', '-1');
+        res.set('Pragma', 'no-cache');
+        res.json({ message: "Deleted", id: req.params.id });
+    } catch (e) {
+        res.status(500).json({ error: "Failed to delete message" });
+    }
 });
 
-app.delete("/api/messages/clear/:otherId", verifyToken, async (req, res) => { 
-    await Message.deleteMany({ $or: [{ senderId: req.user.id, receiverId: req.params.otherId }, { senderId: req.params.otherId, receiverId: req.user.id }] }); 
-    
-    // 🔥 CACHE FIX
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-    res.set('Expires', '-1');
-    res.set('Pragma', 'no-cache');
-    res.json({ message: "Cleared" }); 
+app.delete("/api/messages/clear/:otherId", verifyToken, async (req, res) => {
+    try {
+        const otherId = req.params.otherId;
+        const filter = {
+            $or: [
+                { senderId: req.user.id, receiverId: otherId },
+                { senderId: otherId, receiverId: req.user.id }
+            ]
+        };
+        const msgs = await Message.find(filter).select("content fileUrl").lean();
+        msgs.forEach(m => evictFromDecryptCache(m.content, m.fileUrl));
+        await Promise.all([
+            Message.deleteMany(filter),
+            Notification.deleteMany({
+                type: 'message',
+                $or: [
+                    { recipient: req.user.id, sender: otherId },
+                    { recipient: otherId, sender: req.user.id }
+                ]
+            })
+        ]);
+
+        if (req.io && req.userSockets) {
+            const payload = { userA: req.user.id, userB: otherId };
+            if (req.userSockets.has(req.user.id)) req.io.to(req.userSockets.get(req.user.id)).emit("chatCleared", payload);
+            if (req.userSockets.has(otherId)) req.io.to(req.userSockets.get(otherId)).emit("chatCleared", payload);
+        }
+
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.set('Expires', '-1');
+        res.set('Pragma', 'no-cache');
+        res.json({ message: "Cleared" });
+    } catch (e) {
+        res.status(500).json({ error: "Failed to clear chat" });
+    }
 });
 // --- JOBS & CLEANUP ---
 app.get("/api/jobs/mantiks", async (req, res) => { try { const r = await axios.get('https://jsearch.p.rapidapi.com/search', { params: { query: `${req.query.what} in India` }, headers: { 'X-RapidAPI-Key': process.env.RAPID_API_KEY, 'X-RapidAPI-Host': 'jsearch.p.rapidapi.com' } }); res.json({ source: "JSearch", data: r.data.data }); } catch (err) { res.json({ data: [] }); } });

@@ -38,10 +38,47 @@ function encryptChat(msg) {
     return result;
 }
 
+const MAX_DECRYPT_CACHE = 3000;
+const decryptCache = new Map();
+
+function getCachedDecrypt(cipherText) {
+    if (!decryptCache.has(cipherText)) return undefined;
+    const val = decryptCache.get(cipherText);
+    // Refresh LRU order
+    decryptCache.delete(cipherText);
+    decryptCache.set(cipherText, val);
+    return val;
+}
+
+function setCachedDecrypt(cipherText, plainText) {
+    if (decryptCache.size >= MAX_DECRYPT_CACHE) {
+        const oldestKey = decryptCache.keys().next().value;
+        if (oldestKey !== undefined) decryptCache.delete(oldestKey);
+    }
+    decryptCache.set(cipherText, plainText);
+}
+
+function evictFromDecryptCache(...cipherTexts) {
+    for (const ct of cipherTexts) {
+        if (ct && typeof ct === 'string') {
+            decryptCache.delete(ct);
+        }
+    }
+}
+
+function clearDecryptCache() {
+    decryptCache.clear();
+}
+
 function decryptChat(cipherText) {
     try {
         if (!cipherText || typeof cipherText !== 'string') {
             return cipherText;
+        }
+
+        const cached = getCachedDecrypt(cipherText);
+        if (cached !== undefined) {
+            return cached;
         }
         
         let cleanCipher = cipherText;
@@ -74,11 +111,13 @@ function decryptChat(cipherText) {
         
         let bytes = CryptoJS.AES.decrypt(cleanCipher, CHAT_SECRET);
         let originalText = bytes.toString(CryptoJS.enc.Utf8);
-        return originalText ? originalText : "🔒 [Secure Zobbly Message]";
+        const result = originalText ? originalText : "🔒 [Secure Zobbly Message]";
+        setCachedDecrypt(cipherText, result);
+        return result;
     } catch (e) {
         console.error("Zobbly Security Alert: Decryption failed!", e);
         return cipherText.startsWith("U2FsdGVkX1") ? "🔒 [Encrypted Message]" : cipherText;
     }
 }
 
-module.exports = { encryptChat, decryptChat };
+module.exports = { encryptChat, decryptChat, evictFromDecryptCache, clearDecryptCache };
