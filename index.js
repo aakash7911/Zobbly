@@ -1286,6 +1286,58 @@ function decryptPostDoc(p) {
     return p;
 }
 
+// Instagram-style Delta Sync: returns ONLY new posts since `since`,
+// active post IDs (to purge deleted posts WITHOUT storing deleted data anywhere),
+// and lightweight like/comment counters for in-place UI updates.
+app.get("/api/posts/sync", verifyToken, async (req, res) => {
+    try {
+        const currentUser = await User.findById(req.user.id).select("blockedUsers").lean();
+        const blockedUsers = (currentUser && currentUser.blockedUsers) ? currentUser.blockedUsers : [];
+        const baseFilter = { userId: { $nin: blockedUsers } };
+
+        const sinceRaw = req.query.since;
+        const sinceDate = sinceRaw ? new Date(sinceRaw) : null;
+        const hasValidSince = sinceDate && !isNaN(sinceDate.getTime());
+
+        const [metaDocs, newPosts] = await Promise.all([
+            Post.find(baseFilter)
+                .select("_id likes comments")
+                .sort({ createdAt: -1 })
+                .lean(),
+            hasValidSince
+                ? Post.find({ ...baseFilter, createdAt: { $gt: sinceDate } })
+                    .populate("userId", "name photo username country headline")
+                    .populate("comments.userId", "name photo username")
+                    .sort({ createdAt: -1 })
+                    .lean()
+                : Promise.resolve([])
+        ]);
+
+        const myIdStr = req.user.id.toString();
+        const activeIds = [];
+        const counts = {};
+        for (let i = 0; i < metaDocs.length; i++) {
+            const d = metaDocs[i];
+            const idStr = d._id.toString();
+            activeIds.push(idStr);
+            const likesArr = Array.isArray(d.likes) ? d.likes : [];
+            const liked = likesArr.some(l => l && l.toString() === myIdStr) ? 1 : 0;
+            counts[idStr] = [likesArr.length, Array.isArray(d.comments) ? d.comments.length : 0, liked];
+        }
+
+        newPosts.forEach(decryptPostDoc);
+        res.json({
+            serverTime: new Date().toISOString(),
+            activeIds,
+            counts,
+            newPosts
+        });
+    } catch (e) {
+        console.error("❌ Posts Sync Error:", e);
+        res.status(500).json({ error: "Sync error" });
+    }
+});
+
 app.get("/api/posts/:id", verifyToken, async (req, res) => {
     try {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
@@ -1409,7 +1461,8 @@ app.delete("/api/posts/:id", verifyToken, async (req, res) => {
         );
 
         if (req.io) {
-            req.io.emit("postDeleted", { postId });
+            const mediaUrls = [post.image, post.video, ...(Array.isArray(post.images) ? post.images : [])].filter(Boolean);
+            req.io.emit("postDeleted", { postId, mediaUrls });
         }
 
         res.json({ message: "Deleted", postId });
