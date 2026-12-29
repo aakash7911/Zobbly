@@ -1963,17 +1963,44 @@ app.post("/api/admin/add-youtube-post", async (req, res) => {
             if(!title) videoTitle = details.title || videoTitle;
         }
 
-        const newPost = new Post({
-            userId: zobblyUser._id,
-            content: encryptChat(videoTitle), // 🔒 Must be encrypted for normal feed
-            image: "", 
-            video: "", 
-            category: postCategory,
+        let finalCategory = postCategory;
+        let finalLink = youtubeUrl;
+        let finalVideo = "";
+
+        // Auto-detect vertical YouTube Shorts (HEAD /shorts/<id> returns 200; 16:9 returns 303)
+        const ytIdMatch = youtubeUrl.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i);
+        if (ytIdMatch && ytIdMatch[1]) {
+            const vidId = ytIdMatch[1];
+            let isShort = youtubeUrl.toLowerCase().includes("/shorts/") || /#shorts?\b/i.test(videoTitle || "");
+            if (!isShort) {
+                try {
+                    const checkRes = await axios.head(`https://www.youtube.com/shorts/${vidId}`, {
+                        maxRedirects: 0,
+                        validateStatus: () => true,
+                        timeout: 5000,
+                        headers: { "User-Agent": "Mozilla/5.0" }
+                    });
+                    if (checkRes.status === 200) isShort = true;
+                } catch (_) {}
+            }
+            if (isShort) {
+                finalCategory = "youtube_reel";
+                finalVideo = `https://www.youtube.com/embed/${vidId}?autoplay=1&loop=1&controls=0&modestbranding=1&rel=0&showinfo=0&disablekb=1&playsinline=1`;
+                finalLink = "";
+            }
+        }
+
+        const newPost = new Post({
+            userId: zobblyUser._id,
+            content: encryptChat(videoTitle), // 🔒 Must be encrypted for normal feed
+            image: "",
+            video: finalVideo,
+            category: finalCategory,
             keywords: extractedKeywords,
-            link: youtubeUrl,
+            link: finalLink,
             videoTitle: videoTitle,
             videoTags: extractedVideoTags
-        });
+        });
 
         await newPost.save();
         console.log(`✅ YouTube Post successfully added to Feed!`);
