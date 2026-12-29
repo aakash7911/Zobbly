@@ -1025,8 +1025,16 @@ async function getYouTubeVideoDetails(videoUrl) {
 // --- MY CLASSES (SAVED CLASSES) ---
 app.get('/api/user/saved-classes', verifyToken, async (req, res) => {
     try {
-        const user = await User.findById(req.user.id).populate('savedClasses');
-        res.json({ success: true, data: user.savedClasses });
+        const user = await User.findById(req.user.id)
+            .populate({
+                path: 'savedClasses',
+                populate: { path: 'userId', select: 'name photo username country headline' }
+            })
+            .lean();
+        const classes = (user && Array.isArray(user.savedClasses))
+            ? user.savedClasses.filter(Boolean).map(p => decryptPostDoc({ ...p }))
+            : [];
+        res.json({ success: true, data: classes });
     } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
 
@@ -1051,8 +1059,19 @@ app.post('/api/user/remove-class', verifyToken, async (req, res) => {
 // --- PLAYLISTS ---
 app.get('/api/user/playlists', verifyToken, async (req, res) => {
     try {
-        const user = await User.findById(req.user.id).populate('playlists.posts');
-        res.json({ success: true, data: user.playlists });
+        const user = await User.findById(req.user.id)
+            .populate({
+                path: 'playlists.posts',
+                populate: { path: 'userId', select: 'name photo username country headline' }
+            })
+            .lean();
+        const playlists = (user && Array.isArray(user.playlists))
+            ? user.playlists.map(pl => ({
+                ...pl,
+                posts: (pl.posts || []).filter(Boolean).map(p => decryptPostDoc({ ...p }))
+            }))
+            : [];
+        res.json({ success: true, data: playlists });
     } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
 
@@ -1066,9 +1085,20 @@ app.post('/api/user/playlists/create', verifyToken, async (req, res) => {
             req.user.id,
             { $push: { playlists: newPlaylist } },
             { new: true }
-        ).populate('playlists.posts');
+        )
+            .populate({
+                path: 'playlists.posts',
+                populate: { path: 'userId', select: 'name photo username country headline' }
+            })
+            .lean();
+        const playlists = (user && Array.isArray(user.playlists))
+            ? user.playlists.map(pl => ({
+                ...pl,
+                posts: (pl.posts || []).filter(Boolean).map(p => decryptPostDoc({ ...p }))
+            }))
+            : [];
         
-        res.json({ success: true, message: "Playlist created successfully", data: user.playlists });
+        res.json({ success: true, message: "Playlist created successfully", data: playlists });
     } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
 
