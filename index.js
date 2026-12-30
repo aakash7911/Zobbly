@@ -40,11 +40,27 @@ const http = require('http');
 const { Server } = require('socket.io');
 
 const server = http.createServer(app);
+
+// Strict origin allowlist: only the official frontend URL (plus optional FRONTEND_URL env var)
+const ALLOWED_ORIGINS = [
+    "https://zobbly-frented.vercel.app",
+    ...(process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(",").map(s => s.trim().replace(/\/+$/, "")).filter(Boolean) : [])
+];
+const corsOriginCheck = (origin, callback) => {
+    // Allow requests without an Origin header (native Android app / Render health checks)
+    if (!origin) return callback(null, true);
+    const normalized = origin.replace(/\/+$/, "");
+    if (ALLOWED_ORIGINS.includes(normalized)) {
+        return callback(null, true);
+    }
+    return callback(new Error("Not allowed by CORS"), false);
+};
+
 const io = new Server(server, {
     pingInterval: 600000, // 10 minutes ping interval
     pingTimeout: 600000,  // 10 minutes timeout
     cors: {
-        origin: "*",
+        origin: corsOriginCheck,
         methods: ["GET", "POST"]
     }
 });
@@ -84,8 +100,8 @@ app.use((req, res, next) => {
     next();
 });
 app.use(cors({
-    origin: "*",
-    methods: ["GET", "POST", "PUT", "DELETE"],
+    origin: corsOriginCheck,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "x-auth-token"]
 }));
 
@@ -163,11 +179,7 @@ const getUploadArrayMiddleware = (fieldName, maxCount) => {
 // ------------------- MIDDLEWARE -------------------
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ limit: '2mb', extended: true }));
-app.use(cors({
-    origin: process.env.FRONTEND_URL || "*",
-    methods: ["GET", "POST", "PUT", "DELETE"],
-    allowedHeaders: ["Content-Type", "x-auth-token"]
-}));
+// Duplicate open CORS middleware removed; strict corsOriginCheck is applied above.
 
 // --- 🛡️ SECURITY & RATE LIMITING ---
 const rateLimit = require('express-rate-limit');
