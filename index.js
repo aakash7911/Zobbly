@@ -39,7 +39,38 @@ const app = express();
 const http = require('http');
 const { Server } = require('socket.io');
 
+const zlib = require("zlib");
 const server = http.createServer(app);
+
+// Hide Express fingerprint header
+app.disable("x-powered-by");
+
+// Zero-dependency Gzip compression for JSON responses > 1KB (70-85% smaller payloads)
+app.use((req, res, next) => {
+    const accept = req.headers["accept-encoding"] || "";
+    if (!accept.includes("gzip")) return next();
+    const origJson = res.json.bind(res);
+    res.json = (data) => {
+        try {
+            const payload = Buffer.from(JSON.stringify(data), "utf8");
+            if (payload.length < 1024 || res.headersSent) {
+                return origJson(data);
+            }
+            zlib.gzip(payload, (err, compressed) => {
+                if (err || res.headersSent) return origJson(data);
+                res.setHeader("Content-Encoding", "gzip");
+                res.setHeader("Content-Type", "application/json; charset=utf-8");
+                res.setHeader("Vary", "Accept-Encoding");
+                res.setHeader("Content-Length", compressed.length);
+                return res.end(compressed);
+            });
+            return res;
+        } catch (e) {
+            return origJson(data);
+        }
+    };
+    next();
+});
 
 // Strict origin allowlist: only the official frontend URL (plus optional FRONTEND_URL env var)
 const ALLOWED_ORIGINS = [
