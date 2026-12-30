@@ -199,6 +199,78 @@ const otpLimiter = rateLimit({
     message: { error: "Too many OTP requests from this IP. Try again after an hour." }
 });
 
+// 3. Strict Upload & Post Creation Limiter (Stops rapid video/photo/file spam)
+const uploadLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000, // 5 minutes
+    max: 15, // Max 15 uploads/posts per 5 mins per IP
+    message: { error: "Bahut jaldi-jaldi upload ho raha hai. 5 minute baad koshish karein." }
+});
+app.use('/api/posts/create', uploadLimiter);
+app.use('/api/messages/upload', uploadLimiter);
+app.use('/api/user/upload-photo', uploadLimiter);
+
+// 4. Auth & Search Limiters (Stops brute-force & scraping bots)
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 25,
+    message: { error: "Too many auth attempts. Please wait 15 minutes." }
+});
+app.use('/api/login', authLimiter);
+app.use('/api/register', authLimiter);
+app.use('/api/verify-otp', authLimiter);
+
+const searchLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 40,
+    message: { error: "Search limit reached. Slow down a bit." }
+});
+app.use('/api/search', searchLimiter);
+
+// 5. Lightweight Bot Burst Detector & Temp Auto-Ban (15 mins)
+const botBurstMap = new Map();
+const botBanMap = new Map();
+const BOT_WINDOW_MS = 10 * 1000;      // 10 second window
+const BOT_MAX_BURST = 60;             // >60 API reqs in 10s = bot flood
+const BOT_BAN_MS = 15 * 60 * 1000;    // 15 minute temp block
+
+function botShield(req, res, next) {
+    const ip = (req.headers['x-forwarded-for'] || req.ip || 'unknown').toString().split(',')[0].trim();
+    const now = Date.now();
+
+    // Check active temporary ban
+    const banUntil = botBanMap.get(ip);
+    if (banUntil) {
+        if (now < banUntil) {
+            return res.status(429).json({ error: "Suspicious bot activity detected. Temporarily blocked for 15 minutes." });
+        }
+        botBanMap.delete(ip);
+    }
+
+    // Track burst count per IP
+    let entry = botBurstMap.get(ip);
+    if (!entry || now - entry.start > BOT_WINDOW_MS) {
+        entry = { count: 1, start: now };
+        botBurstMap.set(ip, entry);
+    } else {
+        entry.count++;
+        if (entry.count > BOT_MAX_BURST) {
+            botBanMap.set(ip, now + BOT_BAN_MS);
+            botBurstMap.delete(ip);
+            console.warn(`🛡️ BotShield temp-banned IP: ${ip}`);
+            return res.status(429).json({ error: "Suspicious bot activity detected. Temporarily blocked for 15 minutes." });
+        }
+    }
+
+    // Periodically trim maps so memory never grows unbounded
+    if (botBurstMap.size > 5000) {
+        for (const [k, v] of botBurstMap.entries()) {
+            if (now - v.start > BOT_WINDOW_MS) botBurstMap.delete(k);
+        }
+    }
+    next();
+}
+app.use('/api/', botShield);
+
 // ------------------- DATABASE CONNECT -------------------
 console.log("⏳ Connecting to MongoDB...");
 mongoose.connect(process.env.MONGO_URI)
