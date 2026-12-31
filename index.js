@@ -238,6 +238,16 @@ app.use(express.urlencoded({ limit: '2mb', extended: true }));
 // --- 🛡️ SECURITY & RATE LIMITING ---
 const rateLimit = require('express-rate-limit');
 
+// Global NoSQL operator injection guard (blocks $-prefixed keys in body/query)
+const hasNoSqlOp = (o) => !!o && typeof o === 'object' &&
+    Object.entries(o).some(([k, v]) => k.startsWith('$') || hasNoSqlOp(v));
+app.use((req, res, next) => {
+    if (hasNoSqlOp(req.body) || hasNoSqlOp(req.query)) {
+        return res.status(400).json({ error: "Invalid request" });
+    }
+    next();
+});
+
 // 1. General API Limiter (Prevents DDoS & Brute Force)
 const apiLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
@@ -823,7 +833,7 @@ app.post("/api/reset-password", async (req, res) => {
 
         const tempOtp = await Otp.findOne({ email });
         const validTemp = tempOtp && String(tempOtp.otp) === otp;
-        const validUser = user.otp && String(user.otp) === otp;
+        const validUser = user.otp && String(user.otp) === otp && (!user.otpExpires || user.otpExpires > new Date());
         if (!validTemp && !validUser) {
             const x = await OtpAttempt.findOneAndUpdate({ email }, { $inc: { attempts: 1 } }, { upsert: true, new: true });
             if (x.attempts >= 10) await OtpAttempt.updateOne({ email }, { lockUntil: new Date(Date.now() + 864e5) });
@@ -832,6 +842,7 @@ app.post("/api/reset-password", async (req, res) => {
 
         user.password = await bcrypt.hash(newPassword, 10);
         user.otp = undefined;
+        user.otpExpires = undefined;
         await user.save();
         if (tempOtp) await Otp.deleteOne({ email });
         await OtpAttempt.deleteOne({ email });
@@ -980,7 +991,7 @@ app.get('/api/user/get-share-freq', verifyToken, async (req, res) => {
 app.get("/api/user/profile/:id", async (req, res) => {
     try {
         const user = await User.findById(req.params.id)
-            .select("-password -otp -fcmToken -email -failedLoginAttempts -lockUntil -otpAttempts -otpLockUntil")
+            .select("-password -otp -otpExpires -fcmToken -email -failedLoginAttempts -lockUntil -otpAttempts -otpLockUntil -reportedBy -reportCount -reelShareFreq -playlists -savedClasses")
             .lean();
         if (!user) return res.status(404).json({ error: "User not found" });
         user.name = decryptChat(user.name);
@@ -1909,6 +1920,12 @@ app.put("/api/messages/react/:id", verifyToken, async (req, res) => {
         const message = await Message.findById(messageId);
         if (!message) {
             return res.status(404).json({ success: false, error: "Message not found" });
+        }
+        if (![String(message.senderId), String(message.receiverId)].includes(req.user.id)) {
+            return res.status(403).json({ success: false, error: "Unauthorized" });
+        }
+        if (emoji !== null && (typeof emoji !== 'string' || emoji.length > 8 || /[<>"'&]/.test(emoji))) {
+            return res.status(400).json({ success: false, error: "Invalid reaction" });
         }
         
         if (emoji === null || message.reaction === emoji) {
