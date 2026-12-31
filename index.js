@@ -107,13 +107,27 @@ const io = new Server(server, {
 
 const userSockets = new Map();
 
+// Require valid JWT on every Socket.IO connection (prevents impersonating another userId)
+io.use((socket, next) => {
+    try {
+        const token = socket.handshake && socket.handshake.auth && socket.handshake.auth.token;
+        if (!token || typeof token !== "string") return next(new Error("Unauthorized"));
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        if (!decoded || !decoded.id) return next(new Error("Unauthorized"));
+        socket.userId = String(decoded.id);
+        next();
+    } catch (err) {
+        next(new Error("Unauthorized"));
+    }
+});
+
 io.on('connection', (socket) => {
-    socket.on('register', (userId) => {
-        if (userId) {
-            userSockets.set(userId, socket.id);
-            console.log(`🔌 User connected to Socket: ${userId}`);
-        }
-    });
+    if (socket.userId) {
+        userSockets.set(socket.userId, socket.id);
+        console.log(`🔌 User connected to Socket: ${socket.userId}`);
+    }
+    // Keep 'register' listener as a safe no-op so old clients don't error, while ignoring spoofed IDs
+    socket.on('register', () => {});
 
     socket.on("disconnect", async () => {
         console.log(`User disconnected: ${socket.id}`);
@@ -790,20 +804,29 @@ app.post("/api/verify-otp", async (req, res) => {
 
 app.post("/api/reset-password", async (req, res) => {
     try {
-        const { email, newPassword, otp } = req.body;
-        if (!email || !newPassword || String(newPassword).length < 6) {
+        const str = (v) => (typeof v === 'string' ? v.trim() : '');
+        const email = str(req.body.email);
+        const newPassword = typeof req.body.newPassword === 'string' ? req.body.newPassword : '';
+        const otp = str(req.body.otp);
+        if (!email || !newPassword || newPassword.length < 6) {
             return res.status(400).json({ error: "Email and password (min 6 chars) are required" });
         }
         if (!otp) {
             return res.status(403).json({ error: "OTP verification required" });
         }
+        const attempt = await OtpAttempt.findOne({ email });
+        if (attempt && attempt.lockUntil && attempt.lockUntil > new Date()) {
+            return res.status(403).json({ error: "Too many attempts. Try again later." });
+        }
         const user = await User.findOne({ email });
         if (!user) return res.status(404).json({ error: "User not found" });
 
         const tempOtp = await Otp.findOne({ email });
-        const validTemp = tempOtp && String(tempOtp.otp) === String(otp);
-        const validUser = user.otp && String(user.otp) === String(otp);
+        const validTemp = tempOtp && String(tempOtp.otp) === otp;
+        const validUser = user.otp && String(user.otp) === otp;
         if (!validTemp && !validUser) {
+            const x = await OtpAttempt.findOneAndUpdate({ email }, { $inc: { attempts: 1 } }, { upsert: true, new: true });
+            if (x.attempts >= 10) await OtpAttempt.updateOne({ email }, { lockUntil: new Date(Date.now() + 864e5) });
             return res.status(403).json({ error: "Invalid or expired OTP" });
         }
 
@@ -811,6 +834,7 @@ app.post("/api/reset-password", async (req, res) => {
         user.otp = undefined;
         await user.save();
         if (tempOtp) await Otp.deleteOne({ email });
+        await OtpAttempt.deleteOne({ email });
         res.json({ message: "Updated" });
     } catch (err) { res.status(500).json({ error: "Server Error" }); }
 });
@@ -2002,6 +2026,14 @@ app.delete("/api/messages/clear/:otherId", verifyToken, async (req, res) => {
 app.get("/api/jobs/mantiks", async (req, res) => { try { const r = await axios.get('https://jsearch.p.rapidapi.com/search', { params: { query: `${req.query.what} in India` }, headers: { 'X-RapidAPI-Key': process.env.RAPID_API_KEY, 'X-RapidAPI-Host': 'jsearch.p.rapidapi.com' } }); res.json({ source: "JSearch", data: r.data.data }); } catch (err) { res.json({ data: [] }); } });
 app.get("/api/jobs/google", async (req, res) => { try { const r = await axios.get(`https://serpapi.com/search.json?engine=google_jobs&q=${req.query.q}&location=${req.query.location}&api_key=${process.env.SERP_API_KEY}`); res.json({ source: "Google", data: r.data.jobs_results }); } catch (err) { res.status(500).json({ error: "Error" }); } });
 
+// Lock all /api/admin/* routes behind x-admin-key header matching process.env.ADMIN_KEY
+app.use('/api/admin', (req, res, next) => {
+    if (process.env.ADMIN_KEY && req.get('x-admin-key') === process.env.ADMIN_KEY) {
+        return next();
+    }
+    return res.status(403).json({ error: "Forbidden" });
+});
+
 app.get("/api/admin/cleanup-database", async (req, res) => {
     const allUsers = await User.find({}, "_id");
     const validIds = allUsers.map(u => u._id);
@@ -2009,25 +2041,7 @@ app.get("/api/admin/cleanup-database", async (req, res) => {
     res.json({ message: "Cleanup Done" });
 });
 
-// Manual Token Update Route 
-app.get("/api/user/fcm-token-update-manual", async (req, res) => {
-    try {
-        const { userId, fcmToken } = req.query;
-        if (!userId || !fcmToken) return res.send("Missing Data!");
-
-        // Remove this token from any other accounts to prevent overlapping notifications
-        await User.updateMany(
-            { fcmToken: fcmToken, _id: { $ne: userId } },
-            { $unset: { fcmToken: "" } }
-        );
-        await User.findByIdAndUpdate(userId, { fcmToken: fcmToken });
-        
-        console.log(`✅ Manual Token Update Success for User: ${userId}`);
-        res.send("<h1>Token Updated Successfully! Ab notification bhej kar dekho.</h1>");
-    } catch (err) {
-        res.status(500).send("Error: " + err.message);
-    }
-});
+// Removed open unauthenticated /api/user/fcm-token-update-manual route (security risk).
 
 
 // ===================================================================
