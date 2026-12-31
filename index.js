@@ -196,7 +196,7 @@ function setupCloudinaryAccount(cloudName, apiKey, apiSecret) {
         },
     });
 
-    uploadMiddlewares.push(multer({ storage, limits: { fileSize: 50 * 1024 * 1024 } }));
+    uploadMiddlewares.push(multer({ storage, limits: { fileSize: 50 * 1024 * 1024, files: 10 } }));
     console.log(`✅ Cloudinary Configured for Cloud: ${cloudName}`);
 }
 
@@ -210,7 +210,7 @@ setupCloudinaryAccount(process.env.CLOUDINARY_CLOUD_NAME_3, process.env.CLOUDINA
 // Agar koi bhi cloudinary nahi set kiya toh error se bachne ke liye fallback
 if (uploadMiddlewares.length === 0) {
     console.log("⚠️ No Cloudinary setup found. Using local memory fallback.");
-    uploadMiddlewares.push(multer({ dest: 'uploads/', limits: { fileSize: 50 * 1024 * 1024 } }));
+    uploadMiddlewares.push(multer({ dest: 'uploads/', limits: { fileSize: 50 * 1024 * 1024, files: 10 } }));
 }
 
 // Ye function randomly decide karega ki photo/video kis account me jayegi
@@ -532,7 +532,7 @@ const sendPushNotification = async (receiverId, bodyText, type, senderData, rela
 
         let replyToken = "";
         if (type === 'message') {
-            replyToken = jwt.sign({ id: receiverId.toString() }, process.env.JWT_SECRET);
+            replyToken = jwt.sign({ id: receiverId.toString() }, process.env.JWT_SECRET, { expiresIn: "24h" });
         }
 
         console.log(`📤 Sending FCM to Token: ${receiver.fcmToken.substring(0, 15)}...`); // DEBUG
