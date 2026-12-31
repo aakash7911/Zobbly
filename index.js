@@ -45,6 +45,15 @@ const server = http.createServer(app);
 // Hide Express fingerprint header
 app.disable("x-powered-by");
 
+// Security headers (nosniff, HSTS, Referrer-Policy, clickjacking guard)
+app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    next();
+});
+
 // Zero-dependency Gzip compression for JSON responses > 1KB (70-85% smaller payloads)
 app.use((req, res, next) => {
     const accept = req.headers["accept-encoding"] || "";
@@ -780,15 +789,30 @@ app.post("/api/verify-otp", async (req, res) => {
 });
 
 app.post("/api/reset-password", async (req, res) => {
-    try {
-        const { email, newPassword } = req.body;
-        const user = await User.findOne({ email });
-        if (!user) return res.status(404).json({ error: "User not found" });
-        user.password = await bcrypt.hash(newPassword, 10);
-        user.otp = undefined;
-        await user.save();
-        res.json({ message: "Updated" });
-    } catch (err) { res.status(500).json({ error: "Server Error" }); }
+    try {
+        const { email, newPassword, otp } = req.body;
+        if (!email || !newPassword || String(newPassword).length < 6) {
+            return res.status(400).json({ error: "Email and password (min 6 chars) are required" });
+        }
+        if (!otp) {
+            return res.status(403).json({ error: "OTP verification required" });
+        }
+        const user = await User.findOne({ email });
+        if (!user) return res.status(404).json({ error: "User not found" });
+
+        const tempOtp = await Otp.findOne({ email });
+        const validTemp = tempOtp && String(tempOtp.otp) === String(otp);
+        const validUser = user.otp && String(user.otp) === String(otp);
+        if (!validTemp && !validUser) {
+            return res.status(403).json({ error: "Invalid or expired OTP" });
+        }
+
+        user.password = await bcrypt.hash(newPassword, 10);
+        user.otp = undefined;
+        await user.save();
+        if (tempOtp) await Otp.deleteOne({ email });
+        res.json({ message: "Updated" });
+    } catch (err) { res.status(500).json({ error: "Server Error" }); }
 });
 
 // --- USER & PROFILE ROUTES ---
@@ -931,7 +955,9 @@ app.get('/api/user/get-share-freq', verifyToken, async (req, res) => {
 
 app.get("/api/user/profile/:id", async (req, res) => {
     try {
-        const user = await User.findById(req.params.id).select("-password -otp").lean();
+        const user = await User.findById(req.params.id)
+            .select("-password -otp -fcmToken -email -failedLoginAttempts -lockUntil -otpAttempts -otpLockUntil")
+            .lean();
         if (!user) return res.status(404).json({ error: "User not found" });
         user.name = decryptChat(user.name);
         user.headline = decryptChat(user.headline);
