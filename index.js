@@ -699,7 +699,7 @@ app.post("/api/login", async (req, res) => {
             await LoginAttempt.deleteOne({ email });
         }
 
-        const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET);
+        const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "30d" });
         console.log("✅ Login Success:", decryptChat(user.name));
         res.json({ token, user: { _id: user._id, name: decryptChat(user.name), username: user.username, email: user.email, photo: user.photo, country: decryptChat(user.country), blockedUsers: user.blockedUsers } });
     } catch (err) {
@@ -1079,10 +1079,15 @@ app.put("/api/user/update", verifyToken, async (req, res) => {
 });
 
 app.post("/api/user/upload-photo", verifyToken, getUploadMiddleware("photo"), async (req, res) => {
+    try {
     if (!req.file) return res.status(400).json({ error: "No file" });
     const url = req.file.path;
     await User.findByIdAndUpdate(req.user.id, { photo: url });
     res.json({ photoUrl: url });
+
+    } catch (err) {
+        res.status(500).json({ error: "Server Error" });
+    }
 });
 
 app.get("/api/search", verifyToken, async (req, res) => {
@@ -1881,6 +1886,7 @@ app.get("/api/messages/:otherId", verifyToken, async (req, res) => {
 
 // 🔥 TEXT MESSAGE (Updated for DB Notification Throttling)
 app.post("/api/messages", verifyToken, async (req, res) => {
+    try {
     const { receiverId, content } = req.body;
     const securedContent = encryptChat(content);
 
@@ -1909,6 +1915,10 @@ app.post("/api/messages", verifyToken, async (req, res) => {
     res.set('Expires', '-1');
     res.set('Pragma', 'no-cache');
     res.json({ message: "Sent", data: emittedMessage });
+
+    } catch (err) {
+        res.status(500).json({ error: "Server Error" });
+    }
 });
 
 // 🔥 MESSAGE REACTION (Emoji)
@@ -1942,6 +1952,7 @@ app.put("/api/messages/react/:id", verifyToken, async (req, res) => {
 
 // 🔥 FILE/IMAGE/VIDEO MESSAGE (Upgraded with Encrypted DB Link Protection)
 app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), async (req, res) => {
+    try {
     if (!req.file) return res.status(400).json({ error: "No file uploaded" });
     
     const type = req.file.mimetype.startsWith("video") ? "video" : "image";
@@ -1974,6 +1985,10 @@ app.post("/api/messages/upload", verifyToken, getUploadMiddleware("chatFile"), a
     res.set('Expires', '-1');
     res.set('Pragma', 'no-cache');
     res.json({ message: "File Sent", data: emittedMessage });
+
+    } catch (err) {
+        res.status(500).json({ error: "Server Error" });
+    }
 });
 
 app.delete("/api/messages/:id", verifyToken, async (req, res) => {
