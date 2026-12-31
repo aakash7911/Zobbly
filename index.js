@@ -350,7 +350,7 @@ const formatUrl = (url) => {
 
 // ======================= MIDDLEWARE =======================
 const lastActiveUpdateMap = new Map();
-const verifyToken = (req, res, next) => {
+const verifyToken = async (req, res, next) => {
     const token = req.header("x-auth-token");
     if (!token) {
         console.log("⚠️ Access Denied: No Token Provided for route:", req.originalUrl);
@@ -358,6 +358,12 @@ const verifyToken = (req, res, next) => {
     }
     try {
         const verified = jwt.verify(token, process.env.JWT_SECRET);
+        const u = await User.findById(verified.id).select("tokenVersion").lean();
+        if (!u) return res.status(401).json({ error: "Invalid Token" });
+        const currentTv = u.tokenVersion || 0;
+        if ((verified.tv || 0) !== currentTv) {
+            return res.status(401).json({ error: "Session expired. Please login again." });
+        }
         req.user = verified;
         // Throttle Last Active DB write (at most once per 30s per user)
         const now = Date.now();
@@ -384,7 +390,8 @@ const userSchema = new mongoose.Schema({
     photo: { type: String, default: "" },
     country: { type: String, default: "India" },
     language: { type: String, default: "en" },
-    otp: { type: String }, otpExpires: { type: Date },
+    otp: { type: String }, otpExpires: { type: Date },
+    tokenVersion: { type: Number, default: 0 },
     experience: [{ company: String, role: String, year: String }],
     reportCount: { type: Number, default: 0 },
     reportedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
@@ -699,7 +706,7 @@ app.post("/api/login", async (req, res) => {
             await LoginAttempt.deleteOne({ email });
         }
 
-        const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "30d" });
+        const token = jwt.sign({ id: user._id, tv: user.tokenVersion || 0 }, process.env.JWT_SECRET);
         console.log("✅ Login Success:", decryptChat(user.name));
         res.json({ token, user: { _id: user._id, name: decryptChat(user.name), username: user.username, email: user.email, photo: user.photo, country: decryptChat(user.country), blockedUsers: user.blockedUsers } });
     } catch (err) {
@@ -841,6 +848,7 @@ app.post("/api/reset-password", async (req, res) => {
         }
 
         user.password = await bcrypt.hash(newPassword, 10);
+        user.tokenVersion = (user.tokenVersion || 0) + 1;
         user.otp = undefined;
         user.otpExpires = undefined;
         await user.save();
